@@ -698,7 +698,9 @@ fn add_step_bytes(
     }
     let mut sf = solidcraft_io::step_import_feature_read(bytes, path, options.names, options.reader)
         .map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
-    let freecad_history = not_rebuilt.is_some();
+    // A SolidWorks part's sketches alone are left out: cadmpeg (0.6.12) can read a sketch's
+    // curves with the wrong ends, and a wrong sketch is worse than none.
+    let freecad_history = not_rebuilt.is_some() && solidcraft_io::is_freecad_path(path);
     sf.warnings.splice(0..0, not_rebuilt);
     let mut reply = add_read_step(s, path, name, options, sf, bytes, profiled)?;
     if freecad_history {
