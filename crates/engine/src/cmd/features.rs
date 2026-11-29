@@ -490,6 +490,33 @@ pub static COMMANDS: &[CommandSpec] = &[
             "at a shoulder, a head or a blind hole's bottom it stops with its section clear of it, never cutting into it; ",
             "the face is set to the thread's size with the kernel's face move, so what opens in it (a cross hole, a slot) stays open: a 6.2 mm shaft threaded M6 is an M6 shaft, a 12 mm hole threaded M12 is narrowed to M12's minor diameter; a face that can't be set to it is refused, saying why",
         )),
+    // The cut buttons (#7905, #9507): a tool with its operation fixed to Cut, so removing material
+    // has a button, key and search entry of its own. Everything else is the tool's own. Listed
+    // after the other CREATE commands, so the section's menu keeps their order.
+    CommandSpec::new("solid.extrude_cut", "Extrude Cut", crate::checked!("solid.extrude_cut", extrude_cut)).begins_edit()
+        .at("SOLID", "CREATE")
+        .icon("extrude_cut")
+        .contract(&EXTRUDE_CONTRACT)
+        .output(output_schema_for::<FeatureResult>)
+        .params("as solid.extrude; operation?: cut (always: any other operation is refused)"),
+    CommandSpec::new("solid.revolve_cut", "Revolve Cut", crate::checked!("solid.revolve_cut", revolve_cut)).begins_edit()
+        .at("SOLID", "CREATE")
+        .icon("revolve_cut")
+        .contract(&REVOLVE_CONTRACT)
+        .output(output_schema_for::<FeatureResult>)
+        .params("as solid.revolve; operation?: cut (always: any other operation is refused)"),
+    CommandSpec::new("solid.sweep_cut", "Sweep Cut", crate::checked!("solid.sweep_cut", sweep_cut)).begins_edit()
+        .at("SOLID", "CREATE")
+        .icon("sweep_cut")
+        .contract(&SWEEP_CONTRACT)
+        .output(output_schema_for::<FeatureResult>)
+        .params("as solid.sweep; operation?: cut (always: any other operation is refused)"),
+    CommandSpec::new("solid.loft_cut", "Loft Cut", crate::checked!("solid.loft_cut", loft_cut)).begins_edit()
+        .at("SOLID", "CREATE")
+        .icon("loft_cut")
+        .contract(&LOFT_CONTRACT)
+        .output(output_schema_for::<FeatureResult>)
+        .params("as solid.loft; operation?: cut (always: any other operation is refused)"),
     CommandSpec::new("solid.shell", "Shell", crate::checked!("solid.shell", shell)).begins_edit()
         .at("SOLID", "MODIFY")
         .icon("shell")
@@ -1987,6 +2014,36 @@ fn carry_looks(s: &mut Session, pieces: &[(String, String)]) {
             doc.appearances.bodies.insert(piece.clone(), look);
         }
     }
+}
+
+/// `p` with its operation set to Cut, for the cut buttons (#7905). An operation given anyway must
+/// be `cut`: another one is refused, never silently replaced.
+fn as_cut(cmd: &str, p: &Value) -> Result<Value> {
+    let mut p = if p.is_null() { json!({}) } else { p.clone() };
+    let map = p.as_object_mut().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
+    match map.get("operation") {
+        None => {}
+        Some(Value::String(op)) if op == "cut" => {}
+        Some(other) => return Err(bad(cmd, format!("operation is always cut, not {other}"))),
+    }
+    map.insert("operation".into(), json!("cut"));
+    Ok(p)
+}
+
+fn extrude_cut(s: &mut Session, p: &Value) -> Result<Value> {
+    extrude(s, &as_cut("solid.extrude_cut", p)?)
+}
+
+fn revolve_cut(s: &mut Session, p: &Value) -> Result<Value> {
+    revolve(s, &as_cut("solid.revolve_cut", p)?)
+}
+
+fn sweep_cut(s: &mut Session, p: &Value) -> Result<Value> {
+    sweep(s, &as_cut("solid.sweep_cut", p)?)
+}
+
+fn loft_cut(s: &mut Session, p: &Value) -> Result<Value> {
+    loft(s, &as_cut("solid.loft_cut", p)?)
 }
 
 fn extrude(s: &mut Session, p: &Value) -> Result<Value> {

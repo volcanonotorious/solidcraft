@@ -1080,3 +1080,61 @@ fn revolve_and_sweep_auto_operation_settles_without_oscillating() {
     assert!(h.app.dialog.as_ref().is_some_and(|d| d.op_auto.manual), "by-hand Target Bodies edit must set op_auto.manual");
     assert_eq!(op(&mut h), JOIN, "by-hand Target Bodies edit must keep Join instead of auto-switching to New Body");
 }
+
+/// The cut buttons (#7905, #9507) open their tool in Cut and keep it as a Cut picked by hand:
+/// inside the body, where Sweep and Loft on their own join, and clear of it, where Revolve makes a
+/// new body. OK of the sweep takes the 6 x 6 x 5 channel out of the 10 mm cube.
+#[test]
+fn a_cut_button_keeps_cut_whatever_its_material_does() {
+    use solidcraft_engine::Sel;
+    let profile = |h: &mut Harness, z: f64, p0: [f64; 2], p1: [f64; 2]| {
+        h.app.run("sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}})).unwrap();
+        h.app.run("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1})).unwrap();
+        let sketch = h.app.session.active_sketch.unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+        Sel::Profile { sketch, index: 0 }
+    };
+    let line = |h: &mut Harness, points: serde_json::Value| {
+        h.app.run("sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}})).unwrap();
+        let id = h.app.run("sketch.line", json!({"points": points})).unwrap()["created"]["curves"][0].as_str().unwrap().to_string();
+        let sketch = h.app.session.active_sketch.unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+        Sel::SketchCurve { id, sketch: Some(sketch) }
+    };
+    // The tool on its own, then its cut button, on the same picks.
+    let compare = |h: &mut Harness, tool: &str, picks: Vec<Vec<Sel>>, alone: usize| {
+        for (command, expected) in [(tool.to_string(), alone), (format!("{tool}_cut"), CUT)] {
+            h.app.run("select.clear", json!({})).unwrap();
+            h.step(&json!({"start": command})).unwrap();
+            for (input, items) in h.app.dialog.as_mut().unwrap().inputs.iter_mut().zip(&picks) {
+                input.items = items.clone();
+            }
+            checked(h);
+            assert_eq!(op(h), expected, "{command}");
+            if expected != CUT {
+                h.step(&json!({"key": "Escape"})).unwrap();
+                h.frames(2);
+                assert!(h.app.dialog.is_none(), "{command} is closed");
+            }
+        }
+    };
+
+    let mut h = cube();
+    let (section, path) = (profile(&mut h, 0.0, [2.0, 2.0], [8.0, 8.0]), line(&mut h, json!([[5, 0], [5, 5]])));
+    compare(&mut h, "solid.sweep", vec![vec![section], vec![path]], JOIN);
+    ok(&mut h);
+    assert!((cut_volume(&h, "Base") - (1000.0 - 6.0 * 6.0 * 5.0)).abs() < 1e-6, "{}", cut_volume(&h, "Base"));
+
+    let mut h = cube();
+    let sections = vec![profile(&mut h, 0.0, [2.0, 2.0], [8.0, 8.0]), profile(&mut h, 5.0, [3.0, 3.0], [7.0, 7.0])];
+    compare(&mut h, "solid.loft", vec![sections], JOIN);
+
+    // A ring 20 mm out from the Z axis: clear of the cube.
+    let mut h = cube();
+    let axis = line(&mut h, json!([[0, 0], [0, 10]]));
+    h.app.run("sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0": [20, 2], "p1": [24, 8]})).unwrap();
+    let sketch = h.app.session.active_sketch.unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    compare(&mut h, "solid.revolve", vec![vec![Sel::Profile { sketch, index: 0 }], vec![axis]], NEW);
+}

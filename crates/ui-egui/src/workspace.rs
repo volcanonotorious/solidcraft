@@ -719,6 +719,13 @@ pub use solidcraft_engine::ribbon::{
     ribbon_button_label,
 };
 
+/// Whether the ribbon's menus, Customize Toolbar and command search offer `id`. The cut buttons'
+/// commands (#7905, #9507) show only with their preference on; they stay registered for scripts,
+/// MCP and shortcuts either way.
+pub fn offered(app: &crate::SolveApp, id: &str) -> bool {
+    app.preferences.cut_buttons || !crate::dialogs::CUT_TOOLS.iter().any(|(cut, _)| *cut == id)
+}
+
 /// Families keep their full menu title while using the first command's compact ribbon name.
 pub fn ribbon_family_label(family: &crate::sketch_families::Family) -> &'static str {
     family.commands.first().and_then(|first| RIBBON_LABELS.iter().find(|(id, _)| id == first)).map_or(family.label, |(_, label)| *label)

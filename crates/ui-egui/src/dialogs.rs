@@ -102,6 +102,13 @@ pub const MODIFIERS: &[ToolModifiers] = &[
 ];
 
 pub(crate) const OPS: [&str; 4] = ["new", "join", "cut", "intersect"];
+/// Each cut button's command and the tool whose dialog it opens with Cut chosen (#7905, #9507).
+pub(crate) const CUT_TOOLS: [(&str, &str); 4] = [
+    ("solid.extrude_cut", "solid.extrude"),
+    ("solid.revolve_cut", "solid.revolve"),
+    ("solid.sweep_cut", "solid.sweep"),
+    ("solid.loft_cut", "solid.loft"),
+];
 pub(crate) const OP_LABELS: [&str; 4] = ["New Body", "Join", "Cut", "Intersect"];
 
 /// Whether `kind` is a feature whose command takes `body_name`, and if so whether its operation is
@@ -1629,6 +1636,22 @@ impl Dialog {
     /// its inputs take it; Plane, Axis and Point open as the method their picks call for
     /// (`dialogs_auto`). `None` for a command that has no dialog.
     pub fn for_command(app: &SolveApp, id: &str) -> Option<Dialog> {
+        // A cut button (#7905): its tool's dialog with Cut picked, as if by hand: the window does
+        // not choose another operation, and an Extrude that points away from the body turns into it.
+        if let Some((_, tool)) = CUT_TOOLS.iter().find(|(cut, _)| *cut == id) {
+            let mut d = Self::for_command(app, tool)?;
+            let cut = OPS.iter().position(|op| *op == "cut").unwrap_or_default();
+            match &mut d.kind {
+                Kind::Extrude { operation, auto_op, smart, .. } => {
+                    (*operation, *auto_op) = (cut, false);
+                    smart.point_cut = !smart.manual_dir;
+                }
+                Kind::Revolve { operation, .. } | Kind::Sweep { operation, .. } | Kind::Loft { operation, .. } => *operation = cut,
+                _ => {}
+            }
+            d.op_auto.manual = true;
+            return Some(d);
+        }
         let s = &app.session;
         let has_bodies = !crate::open_meshing::session_world(s).bodies.is_empty();
         let mut d = match id {
@@ -7774,8 +7797,12 @@ fn auto_operation(app: &SolveApp, d: &mut Dialog) {
 }
 
 /// Cut chosen by hand on a one-sided extrude that points away from the body turns to point into
-/// it (#18243). Asked once, when Cut is chosen; a direction set by hand is never changed.
+/// it (#18243). Asked once, when Cut is chosen and a profile is picked (Extrude Cut opens in Cut
+/// before one may be, #7905); a direction set by hand is never changed.
 fn point_cut_into_body(app: &SolveApp, d: &mut Dialog) {
+    if d.inputs.first().is_none_or(|i| i.items.is_empty()) {
+        return;
+    }
     let Kind::Extrude { smart, direction, .. } = &mut d.kind else { return };
     if !std::mem::take(&mut smart.point_cut) || smart.manual_dir || *direction > 1 {
         return;

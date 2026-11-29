@@ -119,7 +119,9 @@ fn ranked(app: &SolveApp, q: &str) -> Vec<(CatalogCommand, SearchMatch)> {
         _ => crate::shortcut_box::hidden_now(app),
     };
     let include = |c: &solidcraft_engine::CommandSpec| {
-        !crate::workspace::AGENT_ONLY.contains(&c.id) && available_in_workspace(app, c.id) && (c.id == q || !hidden.contains(c.id))
+        !crate::workspace::AGENT_ONLY.contains(&c.id)
+            && available_in_workspace(app, c.id)
+            && (c.id == q || (!hidden.contains(c.id) && crate::workspace::offered(app, c.id)))
     };
     // Whether a command can run is read live at every call; only the scoring and the sort are
     // reused, while everything they read is unchanged.

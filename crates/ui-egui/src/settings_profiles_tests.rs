@@ -54,9 +54,10 @@ fn a_profile_holds_input_and_interface_settings_but_not_the_machine() {
     // browser_color_tabs (#27671) are two more portable Layout preferences.
     // 124 -> 125 because navigator_position (#28233) is one more portable Navigation preference.
     // 125 -> 126 because the Keep level key (level_key, #29141) is one more portable Navigation preference.
+    // 126 -> 127 because the Cut buttons (cut_buttons, #9507) are one more portable Layout preference.
     assert_eq!(
         keys.len(),
-        126,
+        127,
         "include the repeated-shortcut preference, the browser scroll wheel preferences and the centred command search among the current portable settings"
     );
     for key in [
@@ -836,6 +837,7 @@ fn profile_keys_cover_the_current_portable_preferences() {
         "center_arc_follows_cursor",
         "color_vision",
         "command_search_centred",
+        "cut_buttons",
         "design_reopen_views",
         "design_reuse_views",
         "design_sub_tab_render",
