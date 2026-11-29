@@ -1108,7 +1108,13 @@ mod convert {
         let index = std::cell::OnceCell::new();
         let work = WorkBudget::new(EDGE_WORK);
         let edge_point = |id: &str| edge_point(&ir, index.get_or_init(|| ModelIndex::build(&ir)), &work, id);
-        super::design::rebuild(&arenas, &edge_point)
+        // A SolidWorks part's solids, to find the edges of a fillet or chamfer by.
+        let file: Vec<_> = if ir.native.namespace("sldprt").is_some() {
+            crate::step_import_feature(bytes, name).map(|f| f.import.bodies.iter().map(|b| b.body.clone()).collect()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        super::design::rebuild(&arenas, &edge_point, &file)
     }
 
     /// The sketches of a FreeCAD file (`name`) alone.

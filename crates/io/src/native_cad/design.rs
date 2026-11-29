@@ -137,7 +137,9 @@ fn operation(feature: &Value) -> Option<&Value> {
 }
 
 /// The design's history rebuilt as features. `edge_point` finds a point on a model edge.
-pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>) -> Result<NativeDesign, String> {
+/// `file` holds the file's own solids: a SolidWorks fillet or chamfer whose edges cadmpeg cannot
+/// name has them found from the shape they gave those solids ([`Builder::edges_by_shape`]).
+pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>, file: &[solidcraft_doc::kernel::Body]) -> Result<NativeDesign, String> {
     if arenas.features.len() > MAX_FEATURES {
         return Err(format!("{} features (at most {MAX_FEATURES} are rebuilt)", arenas.features.len()));
     }
@@ -150,6 +152,7 @@ pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>) -> Result<Nat
     };
 
     let mut b = Builder::new();
+    b.file = file.to_vec();
     // A point on a model edge, placed: the edge's shape by its object's placement, and that
     // object by its body's.
     let placed_edge = |edge: &str| -> Option<Vec3> {
@@ -161,7 +164,14 @@ pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>) -> Result<Nat
         let body = body_of.get(format!("fcstd:design:feature#{object}").as_str()).map(|b| short(b));
         Some(body.and_then(|b| arenas.placements.get(b)).map_or(p, |m| apply(m, p)))
     };
-    for feature in &features {
+    for &feature in &features {
+        let sized;
+        let feature = if s(feature, "id").is_some_and(|id| id.starts_with("sldprt:")) {
+            sized = sldprt_sizes(feature, arenas);
+            &sized
+        } else {
+            feature
+        };
         let id = s(feature, "id").unwrap_or_default();
         let name = s(feature, "name").map_or_else(|| short(id).to_string(), str::to_string);
         let suppressed = feature.get("suppressed").and_then(Value::as_bool).unwrap_or(false);
@@ -202,6 +212,48 @@ pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>) -> Result<Nat
         return Err("no solid is built by its history".into());
     }
     Ok(NativeDesign { doc: b.doc, warnings: b.warnings })
+}
+
+/// A SolidWorks feature with its sizes taken from its dimensions: cadmpeg (0.6.12) states some
+/// lengths in a feature's definition in the part's own unit or as displayed (an extrude of `1.5`
+/// in an inch part that is 38.1 mm deep), while each dimension's value is in millimetres. Only a
+/// feature with one length dimension and one length to set is changed.
+fn sldprt_sizes(feature: &Value, arenas: &Arenas) -> Value {
+    let mut out = feature.clone();
+    let lengths: Vec<f64> = feature
+        .get("source_content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| s(c, "kind") == Some("parameter"))
+        .filter_map(|c| arenas.parameters.get(s(c, "value")?))
+        .filter(|p| p.pointer("/value/kind").and_then(Value::as_str) == Some("length"))
+        .filter_map(|p| p.pointer("/value/value").and_then(Value::as_f64))
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .collect();
+    let [length] = lengths.as_slice() else { return out };
+    let Some(d) = out.get_mut("definition") else { return out };
+    let target = match d.get("definition").and_then(Value::as_str) {
+        Some("extrude") if d.pointer("/extent/kind").and_then(Value::as_str) == Some("one_sided") => d.pointer_mut("/extent/side/termination/length"),
+        Some("fillet") if d.pointer("/groups").and_then(Value::as_array).is_some_and(|g| g.len() == 1) => d.pointer_mut("/groups/0/radius/radius"),
+        Some("chamfer") if d.pointer("/groups").and_then(Value::as_array).is_some_and(|g| g.len() == 1) => d.pointer_mut("/groups/0/spec/distance"),
+        _ => None,
+    };
+    if let Some(v) = target.filter(|v| v.is_number()) {
+        *v = Value::from(*length);
+    }
+    out
+}
+
+/// How many edges a SolidWorks fillet or chamfer group picked, from cadmpeg's record of them
+/// (which repeats edges).
+fn sldprt_edge_count(sel: &Value) -> Option<usize> {
+    let ids: std::collections::HashSet<String> = match s(sel, "kind")? {
+        "generated" => sel.pointer("/value/edges")?.as_array()?.iter().filter_map(|e| s(e, "local_id").map(str::to_string)).collect(),
+        "native" => s(sel, "value")?.rsplit_once(':')?.1.split(';').filter(|e| !e.is_empty()).map(str::to_string).collect(),
+        _ => return None,
+    };
+    (!ids.is_empty()).then_some(ids.len())
 }
 
 /// The body a SolidWorks feature outputs (`sldprt:brep:body#3` → `Body 3`).
@@ -273,6 +325,8 @@ struct Builder {
     frame: Mat4,
     /// cadmpeg feature id → our feature made for it (the last, when it made several).
     made: HashMap<String, u64>,
+    /// The file's own solids, to find a SolidWorks fillet's or chamfer's edges by.
+    file: Vec<solidcraft_doc::kernel::Body>,
 }
 
 const IDENTITY: Mat4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
@@ -295,6 +349,7 @@ impl Builder {
             bodies: HashMap::new(),
             frame: IDENTITY,
             made: HashMap::new(),
+            file: Vec::new(),
         }
     }
 
@@ -688,13 +743,19 @@ impl Builder {
         let mut last = None;
         for (i, g) in groups.iter().enumerate() {
             let sel = g.get("edges").ok_or_else(|| format!("{name}: no edges"))?;
-            if s(sel, "kind") != Some("resolved") {
-                return Err(format!("{name}: its edges could not be found in the shape it rounds"));
-            }
             let mut edges = Vec::new();
-            for e in sel.pointer("/value/edges").and_then(Value::as_array).into_iter().flatten() {
-                let at = e.as_str().and_then(edge_point).ok_or_else(|| format!("{name}: an edge it rounds could not be placed"))?;
-                edges.push(Position(at));
+            if s(sel, "kind") == Some("resolved") {
+                for e in sel.pointer("/value/edges").and_then(Value::as_array).into_iter().flatten() {
+                    let at = e.as_str().and_then(edge_point).ok_or_else(|| format!("{name}: an edge it rounds could not be placed"))?;
+                    edges.push(Position(at));
+                }
+            } else {
+                // SolidWorks names its edges in a way cadmpeg cannot resolve: find them from the
+                // file's solids, as many as SolidWorks picked.
+                let count = sldprt_edge_count(sel).ok_or_else(|| format!("{name}: its edges could not be found in the shape it rounds"))?;
+                let size = if fillet { g.pointer("/radius/radius") } else { g.pointer("/spec/distance") };
+                let size = size.and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| format!("{name}: no size"))?;
+                edges = self.edges_by_shape(body, size, count, name)?;
             }
             if edges.is_empty() {
                 return Err(format!("{name}: no edges"));
@@ -740,6 +801,48 @@ impl Builder {
             last = Some(self.add(kind, &label)?);
         }
         last.ok_or_else(|| format!("{name}: no edges"))
+    }
+
+    /// The edges of body `body`, as the features so far build it, that a fillet or chamfer of
+    /// `size` (radius or setback, mm) took away: the middle of each such edge is off the file's
+    /// solids, by more than a twentieth of `size` and at most `size` (a convex edge's middle is
+    /// 0.41 × the radius from its fillet, 0.71 × the setback from a 45° chamfer). An error unless
+    /// exactly `count` edges are found, so a guess never stands in for SolidWorks' pick; the
+    /// rebuilt solids are checked against the file's in the end as well.
+    fn edges_by_shape(&self, body: &str, size: f64, count: usize, name: &str) -> Result<Vec<Position>, String> {
+        let not_found = || format!("{name}: its edges could not be found in the shape it rounds");
+        if self.file.is_empty() {
+            return Err(not_found());
+        }
+        let mut model = solidcraft_doc::Model::new();
+        model.evaluate(&self.doc);
+        if model.results.iter().any(|r| r.error.is_some()) {
+            return Err(not_found());
+        }
+        let state = model.state();
+        let target = &state.bodies.iter().find(|b| b.name == body).ok_or_else(not_found)?.body;
+        let faces: Vec<Vec<usize>> = self.file.iter().map(|f| (0..f.face_count()).collect()).collect();
+        let mut found = Vec::new();
+        for edge in 0..target.edge_count() {
+            let Some(p) = solidcraft_doc::kernel::edge_middle(target, edge).ok().flatten() else { continue };
+            let off = self
+                .file
+                .iter()
+                .zip(&faces)
+                .filter_map(|(f, faces)| solidcraft_doc::kernel::point_closest(p, f, solidcraft_doc::kernel::Members::Faces(faces)).ok().flatten())
+                .map(|d| d.distance)
+                .fold(f64::INFINITY, f64::min);
+            if off > 0.05 * size && off <= size {
+                found.push(Position(p));
+            }
+            if found.len() > count {
+                break;
+            }
+        }
+        if found.len() != count {
+            return Err(format!("{name}: {} of its edges were found in the shape, where SolidWorks picked {count}", found.len()));
+        }
+        Ok(found)
     }
 
     fn sketch(&mut self, arenas: &Arenas, d: &Value, name: &str) -> Result<u64, String> {
