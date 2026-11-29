@@ -51,6 +51,7 @@ const PROFILE_KEYS: &[&str] = &[
     "center_arc_follows_cursor",
     "color_vision",
     "command_search_centred",
+    "cut_buttons",
     "design_reopen_views",
     "design_reuse_views",
     "design_sub_tab_render",

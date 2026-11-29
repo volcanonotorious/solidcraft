@@ -47,6 +47,10 @@ macro_rules! layout_preferences {
             command_search_centred: bool = false, PAGE_LAYOUT;
             /// Group Construct menus under Planes, Axes and Points headings; off keeps the original command order.
             construct_menu_groups: bool = true, PAGE_LAYOUT => check_id_help("prefs.construct_menu_groups", "prefs.construct_menu_groups_help");
+            /// Extrude Cut, Revolve Cut, Sweep Cut and Loft Cut in MODEL > CREATE and command search,
+            /// the first two as buttons right after Extrude and Revolve (#7905, #9507). Off by
+            /// default: none of them shows, and they stay commands for scripts and shortcuts.
+            cut_buttons: bool = false, PAGE_LAYOUT;
             /// A design opens with the views it had when it was last closed.
             design_reopen_views: bool = false, PAGE_LAYOUT;
             /// Opening a sheet or workspace that a view already shows activates that view.

@@ -236,7 +236,7 @@ pub fn search(app: &SolveApp, q: &str) -> Vec<Row> {
         .filter(|c| !crate::workspace::AGENT_ONLY.contains(&c.id))
         .filter(|c| available_in_workspace(app, c.id))
         // An exact id finds every command, as the box's hint for typing values says (#9734).
-        .filter(|c| c.id == q || !hidden.contains(c.id))
+        .filter(|c| c.id == q || (!hidden.contains(c.id) && crate::workspace::offered(app, c.id)))
         .filter_map(|c| {
             let (home_tab, home_panel) = crate::workspace::destination(c).unwrap_or(("", ""));
             let info = crate::render_workspace::interactive_command_info(app, c);

@@ -782,6 +782,8 @@ pub(super) fn layout(app: &mut SolveApp, ui: &mut egui::Ui) {
                         key: "command_search_centred",
                         value: |p| &mut p.command_search_centred,
                     },
+                    // Cut buttons beside Extrude and Revolve (#7905, #9507), last so the boxes above keep their places.
+                    Check { label: "prefs.cut_buttons", help: "prefs.cut_buttons_note", key: "cut_buttons", value: |p| &mut p.cut_buttons },
                 ],
             );
         });

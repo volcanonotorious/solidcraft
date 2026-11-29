@@ -9,6 +9,11 @@ surface_extrude = { master = "extrude", accent = "surface" }
 surface_revolve = { master = "revolve", accent = "surface" }
 surface_sweep = { master = "sweep", accent = "surface" }
 surface_loft = { master = "loft", accent = "surface" }
+# The cut buttons (#7905, #9507): the tool's own drawing with a red accent, as Cut removes material.
+extrude_cut = { master = "extrude", accent = "constraint" }
+revolve_cut = { master = "revolve", accent = "constraint" }
+sweep_cut = { master = "sweep", accent = "constraint" }
+loft_cut = { master = "loft", accent = "constraint" }
 surface_fillet = { master = "fillet", accent = "surface" }
 surface_patch = { master = "patch", accent = "surface" }
 surface_stitch = { master = "stitch", accent = "surface" }

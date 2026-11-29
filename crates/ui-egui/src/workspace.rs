@@ -509,6 +509,13 @@ const CONFIGURE: &[&str] = &["parameters.change", "config.table", "config.config
 /// reset every toolbar tab from Customize Toolbar, which asks first; the command never asks.
 pub const AGENT_ONLY: &[&str] = &["sketch.solve", "sketch.move3d", "view.toolbar_reset_all"];
 
+/// Whether the ribbon's menus, Customize Toolbar and command search offer `id`. The cut buttons'
+/// commands (#7905, #9507) show only with their preference on; they stay registered for scripts,
+/// MCP and shortcuts either way.
+pub fn offered(app: &crate::SolveApp, id: &str) -> bool {
+    app.preferences.cut_buttons || !crate::dialogs::CUT_TOOLS.iter().any(|(cut, _)| *cut == id)
+}
+
 pub const SECTIONS: &[Section] = &[
     Section {
         tab: "DRAWING LAYOUT",
