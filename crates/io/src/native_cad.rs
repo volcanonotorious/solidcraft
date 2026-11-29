@@ -17,7 +17,7 @@
 //! compare with our own STEP reader, without changing that reader.
 
 /// File extensions read through cadmpeg (lower case).
-pub const NATIVE_CAD_EXTS: [&str; 2] = ["fcstd", "3dm"];
+pub const NATIVE_CAD_EXTS: [&str; 3] = ["fcstd", "3dm", "sldprt"];
 
 /// Is this a FreeCAD or Rhino file name (any case)?
 pub fn is_native_cad_path(path: &str) -> bool {
@@ -27,6 +27,12 @@ pub fn is_native_cad_path(path: &str) -> bool {
 /// Is this a FreeCAD file name (any case)?
 pub fn is_freecad_path(path: &str) -> bool {
     std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("fcstd"))
+}
+
+/// Is this the name of a file whose feature history can be rebuilt: FreeCAD or a SolidWorks part
+/// (any case)?
+pub fn is_history_path(path: &str) -> bool {
+    is_freecad_path(path) || std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sldprt"))
 }
 
 /// Whether `bytes` are a FreeCAD design, from the contents alone: the file's name is not used
@@ -1012,7 +1018,7 @@ mod convert {
     use cadmpeg_registry::{DETECTION_PREFIX_LEN, InputCatalog, ResolveSourceError, ResolvedSource, forced_input};
 
     /// The codecs we accept (cadmpeg codec ids), whatever else the registry recognises.
-    const ACCEPTED: [&str; 2] = ["fcstd", "rhino"];
+    const ACCEPTED: [&str; 3] = ["fcstd", "rhino", "sldprt"];
 
     pub(super) mod step_route;
 
@@ -1115,7 +1121,7 @@ mod convert {
     fn read_design(name: &str, bytes: &[u8]) -> Result<(CadIr, super::design::Arenas), String> {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         let (format, decoded) = decode_at(name, &ext, bytes, &ACCEPTED, DecodeDepth::Full)?;
-        if format != "fcstd" {
+        if format != "fcstd" && format != "sldprt" {
             return Err(format!("{format} files carry no feature history to rebuild"));
         }
         let (ir, _, _) = decoded.into_parts();
@@ -1298,6 +1304,7 @@ mod convert {
             "iges" => super::Producer { system: iges_system(&ir), ..Default::default() },
             "fcstd" => super::Producer { system: "FreeCAD".into(), ..Default::default() },
             "rhino" => super::Producer { system: "Rhino".into(), ..Default::default() },
+            "sldprt" => super::Producer { system: "SolidWorks".into(), ..Default::default() },
             "usd" => super::Producer { system: "OpenUSD".into(), ..Default::default() },
             other => super::Producer { system: other.into(), ..Default::default() },
         };

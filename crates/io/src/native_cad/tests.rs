@@ -70,8 +70,9 @@ fn imports_the_block(bytes: &[u8], file: &str) {
 
 #[test]
 fn extensions() {
-    assert!(is_native_cad_path("a/Part.FCStd") && is_native_cad_path("x.3DM") && is_native_cad_path("y.fcstd"));
-    for other in ["c.sat", "c.sab", "c.smt", "c.smb", "c.f3d", "c.sldprt", "c.step", "fcstd"] {
+    assert!(is_native_cad_path("a/Part.FCStd") && is_native_cad_path("x.3DM") && is_native_cad_path("y.fcstd") && is_native_cad_path("z.SLDPRT"));
+    assert!(crate::is_history_path("a.FCStd") && crate::is_history_path("b.SLDPRT") && !crate::is_history_path("c.3dm"));
+    for other in ["c.sat", "c.sab", "c.smt", "c.smb", "c.f3d", "c.sldasm", "c.step", "fcstd"] {
         assert!(!is_native_cad_path(other), "{other}");
     }
     assert!(crate::is_step_path("c.FCStd") && crate::is_step_path("c.3dm"), "read as an Import feature like STEP and IGES");
@@ -117,7 +118,7 @@ fn other_contents_are_refused() {
         (b"700 0 1 0\n", "x.sat"),
         (b"ASM BinaryFile4", "x.smb"),
         (fcstd, "x.f3d"),
-        (fcstd, "x.sldprt"),
+        (b"\0\0garbage", "x.sldprt"),
     ];
     for (bytes, name) in cases {
         let e = native_cad_records(bytes, name).expect_err(name);

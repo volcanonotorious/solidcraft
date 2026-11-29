@@ -776,6 +776,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-sldprt"
+version = "0.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33c2757dca375577d0196001570fc8d68c9654c13689d57d46d325f2945df1ec"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "crc32fast",
+ "flate2",
+ "rmp",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "cadmpeg-codec-step"
 version = "0.6.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -863,6 +882,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-parasolid"
+version = "0.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd4834b8db75221c26ccca043028d86d64c26e226cb4ac98aad914afe06d5f5d"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
+]
+
+[[package]]
 name = "cadmpeg-registry"
 version = "0.6.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -871,6 +901,7 @@ dependencies = [
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-rhino",
+ "cadmpeg-codec-sldprt",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
  "cadmpeg-container",
@@ -5172,6 +5203,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bd124222d17ad93a644ed9d011a40f4fb64aa54275c08cc216524a9ea82fb09f"
 dependencies = [
  "digest 0.10.7",
+]
+
+[[package]]
+name = "rmp"
+version = "0.8.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]

@@ -107,6 +107,7 @@ pub use native_cad::cadmpeg_iges_records;
 pub use native_cad::cadmpeg_step_records;
 pub use native_cad::detects_freecad;
 pub use native_cad::is_freecad_path;
+pub use native_cad::is_history_path;
 pub use native_cad::is_native_cad_path;
 pub use native_cad::is_usd_path;
 pub use native_cad::native_cad_design;

@@ -291,6 +291,14 @@ pub static FORMATS: &[FormatSpec] = &[
         export: None,
     },
     FormatSpec {
+        id: "sldprt",
+        label: "SolidWorks part",
+        extensions: &["sldprt"],
+        role: Role::Artifact,
+        import: Some(ImportSpec { target: ImportTarget::Brep, options: FREECAD_IMPORT, native_only: true }),
+        export: None,
+    },
+    FormatSpec {
         id: "3dm",
         label: "Rhino",
         extensions: &["3dm"],
@@ -560,7 +568,7 @@ pub fn import_filters(native: bool) -> Vec<(&'static str, Vec<&'static str>)> {
         let Some(import) = f.import.as_ref() else { continue };
         match import.target {
             ImportTarget::Design => add("SolidCraft design (container or JSON)", f.extensions),
-            ImportTarget::Brep if import.native_only => add("FreeCAD and Rhino", f.extensions),
+            ImportTarget::Brep if import.native_only => add("FreeCAD, SolidWorks and Rhino", f.extensions),
             ImportTarget::Brep => add(f.label, f.extensions),
             ImportTarget::Kicad => add(f.label, f.extensions),
             // An OpenUSD scene is read as meshes, but it is its own kind of file to most people.
@@ -738,12 +746,12 @@ mod tests {
         assert_eq!(find("SolidCraft design (container or JSON)"), vec!["sc", "solidcraft", "json"]);
         assert_eq!(find("STEP"), vec!["step", "stp"]);
         assert_eq!(find("IGES"), vec!["igs", "iges"]);
-        assert_eq!(find("FreeCAD and Rhino"), vec!["fcstd", "3dm"]);
+        assert_eq!(find("FreeCAD, SolidWorks and Rhino"), vec!["fcstd", "sldprt", "3dm"]);
         assert_eq!(find("Mesh (3MF, STL, OBJ, glTF)"), vec!["stl", "3mf", "obj", "glb", "gltf"]);
         assert_eq!(find("OpenUSD"), vec!["usd", "usda", "usdc", "usdz"]);
         assert_eq!(find("Point cloud (PLY, PCD, E57, XYZ, PTS, ASC)"), vec!["ply", "pcd", "e57", "xyz", "pts", "asc"]);
         assert_eq!(find("Sketch drawings (DXF, SVG)"), vec!["dxf", "svg"]);
-        assert!(import_filters(false).iter().all(|(l, _)| *l != "FreeCAD and Rhino"));
+        assert!(import_filters(false).iter().all(|(l, _)| *l != "FreeCAD, SolidWorks and Rhino"));
     }
 
     /// `doc.open` opens a DXF or SVG drawing as a sketch (#4635), so the Open lists offer them

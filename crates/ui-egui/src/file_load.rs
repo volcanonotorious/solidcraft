@@ -651,7 +651,7 @@ fn default_reuse_import(app: &SolveApp, request: &mut Request) {
 /// FreeCAD or Rhino file is read by cadmpeg straight into records).
 pub(crate) fn preferred_options(app: &SolveApp, path: &str) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
-    let freecad = std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("fcstd"));
+    let freecad = solidcraft_engine::io::is_history_path(path);
     if freecad && !app.preferences.freecad_history {
         out.insert("history".into(), json!("solids"));
     }

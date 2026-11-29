@@ -677,7 +677,7 @@ fn add_step_bytes(
     profiled: Option<solidcraft_profile::Mark>,
 ) -> Result<Value> {
     let mut not_rebuilt = None;
-    if options.history && solidcraft_io::is_freecad_path(path) {
+    if options.history && solidcraft_io::is_history_path(path) {
         match solidcraft_io::native_cad_design(bytes, path) {
             // Inserting the rebuilt design can still fail: the target design may be at its
             // feature limit, or a rebuilt feature may not build beside what it holds. The
