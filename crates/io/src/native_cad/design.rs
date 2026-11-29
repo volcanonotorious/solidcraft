@@ -167,12 +167,13 @@ pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>) -> Result<Nat
         let suppressed = feature.get("suppressed").and_then(Value::as_bool).unwrap_or(false);
         let tag = s(feature, "source_tag").unwrap_or("feature");
         let d = operation(feature).ok_or_else(|| format!("{name}: no definition"))?;
-        let body = body_of.get(id).map(|b| name_of(b));
+        // A SolidWorks part has no body node: a solid feature's body is the one it outputs.
+        let body = body_of.get(id).map(|b| name_of(b)).or_else(|| sldprt_body(feature));
         b.frame = body_of.get(id).and_then(|b| arenas.placements.get(short(b))).copied().unwrap_or(IDENTITY);
         let made = match s(d, "definition").unwrap_or_default() {
             // Structure (bodies, groups, spreadsheets), construction geometry and binders (copies
             // of other geometry for sketches to refer to) make no solid.
-            "tree_node" | "datum_plane" | "datum_axis" | "datum_point" | "datum_coordinate_system" | "binder" => None,
+            "tree_node" | "datum_plane" | "datum_principal_plane" | "datum_axis" | "datum_point" | "datum_coordinate_system" | "binder" => None,
             "sketch" => Some(b.sketch(arenas, d, &name)?),
             _ if suppressed => {
                 b.warnings.push(format!("{name}: suppressed in FreeCAD, left out"));
@@ -201,6 +202,12 @@ pub(super) fn rebuild(arenas: &Arenas, edge_point: &EdgePoint<'_>) -> Result<Nat
         return Err("no solid is built by its history".into());
     }
     Ok(NativeDesign { doc: b.doc, warnings: b.warnings })
+}
+
+/// The body a SolidWorks feature outputs (`sldprt:brep:body#3` → `Body 3`).
+fn sldprt_body(feature: &Value) -> Option<String> {
+    let out = feature.get("outputs")?.as_array()?.first()?.as_str()?;
+    Some(format!("Body {}", out.strip_prefix("sldprt:brep:body#")?))
 }
 
 /// The design's features in history order.
@@ -338,6 +345,13 @@ impl Builder {
         let profile = d.get("profile").ok_or_else(|| format!("{name}: no profile"))?;
         match (s(profile, "kind"), s(profile, "value")) {
             (Some("sketch"), Some(id)) => self.sketches.get(id).copied().ok_or_else(|| format!("{name}: its sketch was not rebuilt")),
+            // A SolidWorks profile names the sketch's feature rather than the sketch.
+            (Some("feature"), Some(id)) => self
+                .made
+                .get(id)
+                .and_then(|fid| self.sketches.values().find(|(sid, _)| sid == fid))
+                .copied()
+                .ok_or_else(|| format!("{name}: its profile is not a rebuilt sketch")),
             _ => Err(format!("{name}: a profile that is not a sketch is not rebuilt yet")),
         }
     }
