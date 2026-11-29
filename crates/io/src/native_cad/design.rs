@@ -731,7 +731,7 @@ impl Builder {
                 let count = sldprt_edge_count(sel).ok_or_else(|| format!("{name}: its edges could not be found in the shape it rounds"))?;
                 let size = if fillet { g.pointer("/radius/radius") } else { g.pointer("/spec/distance") };
                 let size = size.and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| format!("{name}: no size"))?;
-                edges = self.edges_by_shape(body, size, count, name)?;
+                edges = self.edges_by_shape(body, size, fillet, count, name)?;
             }
             if edges.is_empty() {
                 return Err(format!("{name}: no edges"));
@@ -785,8 +785,10 @@ impl Builder {
     /// 0.41 × the radius from its fillet, 0.71 × the setback from a 45° chamfer). An error unless
     /// exactly `count` edges are found, where SolidWorks' count is known, so a guess never stands
     /// in for its pick; the rebuilt solids are checked against the file's in the end as well
-    /// ([`check_shape`]).
-    fn edges_by_shape(&self, body: &str, size: f64, count: Option<usize>, name: &str) -> Result<Vec<Position>, String> {
+    /// ([`check_shape`]). The face of the file's solid nearest the edge says which feature took
+    /// it: a fillet (`round`) leaves a round face of its radius there, a chamfer a flat or
+    /// conical one ([`took_away`]), so a fillet's edges are told from those a later chamfer cut.
+    fn edges_by_shape(&self, body: &str, size: f64, round: bool, count: Option<usize>, name: &str) -> Result<Vec<Position>, String> {
         let not_found = || format!("{name}: its edges could not be found in the shape it rounds");
         if self.file.is_empty() {
             return Err(not_found());
@@ -799,19 +801,31 @@ impl Builder {
         let state = model.state();
         let target = &state.bodies.iter().find(|b| b.name == body).ok_or_else(not_found)?.body;
         let faces: Vec<Vec<usize>> = self.file.iter().map(|f| (0..f.face_count()).collect()).collect();
-        let mut found = Vec::new();
+        let (mut found, mut unsure) = (Vec::new(), Vec::new());
         for edge in 0..target.edge_count() {
             let Some(p) = solidcraft_doc::kernel::edge_middle(target, edge).ok().flatten() else { continue };
-            let off = self
+            let nearest = self
                 .file
                 .iter()
                 .zip(&faces)
-                .filter_map(|(f, faces)| solidcraft_doc::kernel::point_closest(p, f, solidcraft_doc::kernel::Members::Faces(faces)).ok().flatten())
-                .map(|d| d.distance)
-                .fold(f64::INFINITY, f64::min);
+                .filter_map(|(f, faces)| {
+                    Some((f, solidcraft_doc::kernel::point_closest(p, f, solidcraft_doc::kernel::Members::Faces(faces)).ok().flatten()?))
+                })
+                .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance));
+            let Some((solid, closest)) = nearest else { continue };
+            let off = closest.distance;
             if off > 0.05 * size && off <= size {
-                found.push(Position(p));
+                match took_away(solid, closest.to, size, round) {
+                    Some(true) => found.push(Position(p)),
+                    Some(false) => {}
+                    None => unsure.push(Position(p)),
+                }
             }
+        }
+        // An edge whose face decides nothing counts only when the sure ones fall short of
+        // SolidWorks' count.
+        if count != Some(found.len()) {
+            found.append(&mut unsure);
         }
         match count {
             Some(count) if found.len() != count => {
@@ -840,6 +854,20 @@ impl Builder {
         self.sketches.insert(sid.to_string(), (id, plane));
         Ok(id)
     }
+}
+
+/// Whether the face of `solid` at `at` is what a fillet of radius `size` (`round`) or a chamfer
+/// leaves in place of an edge: a cylinder, torus tube or sphere of that radius for a fillet, a
+/// plane or cone for a chamfer. `None` when the face is of no analytic kind and decides nothing.
+fn took_away(solid: &solidcraft_doc::kernel::Body, at: Vec3, size: f64, round: bool) -> Option<bool> {
+    use solidcraft_doc::kernel::FaceSurface;
+    let face = solid.face_within(at, 1e-3 * size.max(1.0)).ok().flatten()?;
+    let near = |r: f64| (r - size).abs() <= 1e-3 * size.max(1.0);
+    Some(match solidcraft_doc::kernel::face_surface(solid, face)? {
+        FaceSurface::Cylinder { radius, .. } | FaceSurface::Sphere { radius, .. } => round && near(radius),
+        FaceSurface::Torus { minor, .. } => round && near(minor),
+        FaceSurface::Plane { .. } | FaceSurface::Cone { .. } => !round,
+    })
 }
 
 /// The middle of a sketch's drawn (not construction) curves' points.

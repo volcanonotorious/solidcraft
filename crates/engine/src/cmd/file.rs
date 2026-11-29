@@ -676,6 +676,9 @@ fn add_step_bytes(
     bytes: &[u8],
     profiled: Option<solidcraft_profile::Mark>,
 ) -> Result<Value> {
+    if solidcraft_io::is_sldasm_path(path) {
+        return add_sldasm(s, path, options, bytes);
+    }
     let mut not_rebuilt = None;
     if options.history && solidcraft_io::is_history_path(path) {
         match solidcraft_io::native_cad_design(bytes, path) {
@@ -707,6 +710,87 @@ fn add_step_bytes(
         add_freecad_sketches(s, path, bytes, &mut reply);
     }
     Ok(reply)
+}
+
+/// Add a SolidWorks assembly: each part it places, read from its own file in the assembly's
+/// folder (the assembly holds no part geometry and remembers its parts in a folder of the machine
+/// that saved it), as that part file imports alone ([`add_step_bytes`]: with its feature history
+/// when that rebuilds), in a component named after the assembly's component and placed where the
+/// assembly puts it. The parts of a sub-assembly come in beside the others, in the assembly's
+/// coordinates. A part file that is missing or cannot be read is left out, with the reason, and
+/// so are mates: nothing holds the parts together. The reply is the first part's, with every
+/// part's component in `assembly_parts`.
+fn add_sldasm(s: &mut Session, path: &str, options: &StepOptions, bytes: &[u8]) -> Result<Value> {
+    let read = solidcraft_io::sldasm_parts(bytes, path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    let folder = std::path::Path::new(path).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let mut warnings = read.warnings;
+    let part_options = StepOptions {
+        y_up: false,
+        names: options.names,
+        folder: options.folder,
+        history: options.history,
+        flatten: options.flatten,
+        reader: options.reader,
+    };
+    let mut first: Option<Value> = None;
+    let mut placed = Vec::new();
+    for part in &read.parts {
+        let Some(file) = sibling_file(&folder, &part.file) else {
+            warnings.push(format!("{}: not imported: {} is not in the assembly's folder", part.instance, part.file));
+            continue;
+        };
+        let file = file.to_string_lossy().into_owned();
+        let before = DesignSnapshot::of(s);
+        let added = solidcraft_io::limits::read(&file, solidcraft_io::limits::Kind::Step)
+            .map_err(|e| EngineError::Other(format!("{file}: {e}")))
+            .and_then(|part_bytes| add_step_bytes(s, &file, Some(&part.instance), &part_options, &part_bytes, None));
+        let reply = match added {
+            Ok(reply) => reply,
+            Err(e) => {
+                before.restore(s);
+                warnings.push(format!("{}: not imported: {e}", part.instance));
+                continue;
+            }
+        };
+        let placement = if options.y_up { solidcraft_doc::mat_mul(&quarter_turn_x(), &part.placement) } else { part.placement };
+        if let Some(occ) = reply["occurrence"].as_u64()
+            && let Some(o) = s.doc_mut().occurrences.iter_mut().find(|o| o.id == occ)
+        {
+            o.transform = solidcraft_doc::mat_mul(&placement, &o.transform);
+        }
+        warnings.extend(reply["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|w| format!("{}: {w}", part.instance)));
+        placed.push(json!({
+            "instance": part.instance,
+            "file": file,
+            "component": reply["component"],
+            "occurrence": reply["occurrence"],
+            "history": reply["history"],
+        }));
+        first.get_or_insert(reply);
+    }
+    let mut reply = first.ok_or_else(|| {
+        let why = if warnings.is_empty() { "the assembly places no part".to_string() } else { warnings.join("; ") };
+        EngineError::Other(format!("{path}: no part of the assembly was imported: {why}"))
+    })?;
+    s.refresh();
+    warnings
+        .push("the assembly's mates were not imported: its parts are where the assembly last left them, and nothing holds them together".to_string());
+    reply["path"] = json!(path);
+    reply["warnings"] = json!(warnings);
+    reply["assembly_parts"] = json!(placed);
+    Ok(reply)
+}
+
+/// The file called `name` in `folder`, whatever the case of its name: SolidWorks runs where file
+/// names ignore case, so an assembly can name `Bracket.SLDPRT` for a file saved as
+/// `bracket.sldprt`.
+fn sibling_file(folder: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    let exact = folder.join(name);
+    if exact.is_file() {
+        return Some(exact);
+    }
+    let entries = std::fs::read_dir(if folder.as_os_str().is_empty() { std::path::Path::new(".") } else { folder }).ok()?;
+    entries.flatten().map(|e| e.path()).find(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)))
 }
 
 /// A FreeCAD file whose history was not rebuilt: its sketches come in beside its solids, in the
@@ -940,7 +1024,7 @@ fn add_rebuilt(
         features_added: Some(ids),
         // A rebuilt history has no restated STEP header to take it from: name the program the
         // file was read from.
-        system: "FreeCAD".to_string(),
+        system: if solidcraft_io::is_freecad_path(path) { "FreeCAD" } else { "SolidWorks" }.to_string(),
         content_sha256: {
             use sha2::{Digest, Sha256};
             format!("{:x}", Sha256::digest(bytes))
@@ -7077,6 +7161,36 @@ mod tests {
         }
         for o in formats::DESIGN_SAVE_OPTIONS {
             assert!(params_of("file.save_as").contains(o.param), "`{}` is not a documented parameter of file.save_as", o.param);
+        }
+    }
+}
+
+#[cfg(test)]
+mod sldasm_local {
+    use serde_json::json;
+
+    use crate::Session;
+
+    /// A local check, not run by CI: import each SolidWorks assembly named in
+    /// `SOLIDCRAFT_SLDASM_SAMPLES` (paths separated by `:`, their part files beside them) and say
+    /// what came in and where.
+    #[test]
+    #[ignore = "reads local sample files named in SOLIDCRAFT_SLDASM_SAMPLES"]
+    fn local_sldasm_samples_import() {
+        let Some(paths) = std::env::var_os("SOLIDCRAFT_SLDASM_SAMPLES") else { return };
+        for path in std::env::split_paths(&paths) {
+            let path = path.to_string_lossy().to_string();
+            let mut s = Session::default();
+            match s.execute("file.insert_step", &json!({"path": path})) {
+                Ok(reply) => {
+                    println!("IMPORTED {path}\n  parts {}\n  warnings {}", reply["assembly_parts"], reply["warnings"]);
+                    let seen = s.execute("inspect", &json!({})).unwrap();
+                    for b in seen["bodies"].as_array().into_iter().flatten() {
+                        println!("  body {} {} {}", b["name"], b["component"], b["bounds"]);
+                    }
+                }
+                Err(e) => println!("NOT IMPORTED {path}: {e}"),
+            }
         }
     }
 }

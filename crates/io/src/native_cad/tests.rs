@@ -1954,3 +1954,27 @@ fn step_file_schema_normalization_leaves_valid_headers_and_data_untouched() {
         assert!(matches!(super::normalize_step_file_schema(hostile), std::borrow::Cow::Borrowed(_)));
     }
 }
+
+/// A local check, not run by CI: rebuild the history of each SolidWorks part named in
+/// `SOLIDCRAFT_SLDPRT_SAMPLES` (paths separated by `:`) and say what happened to each.
+#[test]
+#[ignore = "reads local sample files named in SOLIDCRAFT_SLDPRT_SAMPLES"]
+fn local_sldprt_samples_rebuild() {
+    let Some(paths) = std::env::var_os("SOLIDCRAFT_SLDPRT_SAMPLES") else { return };
+    let mut failed = 0;
+    for path in std::env::split_paths(&paths) {
+        let name = path.to_string_lossy().to_string();
+        let bytes = std::fs::read(&path).unwrap();
+        match native_cad_design(&bytes, &name) {
+            Ok(design) => {
+                let kinds: Vec<&str> = design.doc.features.iter().map(|f| f.name.as_str()).collect();
+                println!("REBUILT {name}: {kinds:?} warnings {:?}", design.warnings);
+            }
+            Err(e) => {
+                failed += 1;
+                println!("NOT REBUILT {name}: {e}");
+            }
+        }
+    }
+    assert_eq!(failed, 0);
+}

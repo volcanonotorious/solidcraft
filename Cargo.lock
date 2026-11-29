@@ -797,13 +797,13 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-sldprt"
 version = "0.6.12"
-source = "git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810#bd50400798c937fafe4610d8e03092c18c211810"
+source = "git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283#65b48cf9d594314304fae6cf266d87f05710a283"
 dependencies = [
- "cadmpeg-container 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
- "cadmpeg-core 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-container 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
+ "cadmpeg-core 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "cadmpeg-derive",
- "cadmpeg-ir 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
- "cadmpeg-parasolid 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-ir 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
+ "cadmpeg-parasolid 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "crc32fast",
  "flate2",
  "memchr",
@@ -859,9 +859,9 @@ dependencies = [
 [[package]]
 name = "cadmpeg-container"
 version = "0.6.12"
-source = "git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810#bd50400798c937fafe4610d8e03092c18c211810"
+source = "git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283#65b48cf9d594314304fae6cf266d87f05710a283"
 dependencies = [
- "cadmpeg-core 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-core 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "crc32fast",
  "flate2",
  "zip",
@@ -886,7 +886,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-core"
 version = "0.6.12"
-source = "git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810#bd50400798c937fafe4610d8e03092c18c211810"
+source = "git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283#65b48cf9d594314304fae6cf266d87f05710a283"
 dependencies = [
  "cadmpeg-derive",
  "flate2",
@@ -904,7 +904,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-derive"
 version = "0.6.12"
-source = "git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810#bd50400798c937fafe4610d8e03092c18c211810"
+source = "git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283#65b48cf9d594314304fae6cf266d87f05710a283"
 
 [[package]]
 name = "cadmpeg-ir"
@@ -926,10 +926,10 @@ dependencies = [
 [[package]]
 name = "cadmpeg-ir"
 version = "0.6.12"
-source = "git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810#bd50400798c937fafe4610d8e03092c18c211810"
+source = "git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283#65b48cf9d594314304fae6cf266d87f05710a283"
 dependencies = [
  "base64 0.23.1",
- "cadmpeg-core 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-core 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "cadmpeg-derive",
  "libm",
  "memchr",
@@ -965,11 +965,11 @@ dependencies = [
 [[package]]
 name = "cadmpeg-parasolid"
 version = "0.6.12"
-source = "git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810#bd50400798c937fafe4610d8e03092c18c211810"
+source = "git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283#65b48cf9d594314304fae6cf266d87f05710a283"
 dependencies = [
- "cadmpeg-core 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-core 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "cadmpeg-derive",
- "cadmpeg-ir 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-ir 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "serde",
 ]
 
@@ -6386,10 +6386,10 @@ dependencies = [
 name = "solidcraft-io"
 version = "0.51.2"
 dependencies = [
- "cadmpeg-codec-sldprt 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-codec-sldprt 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "cadmpeg-core 0.6.12 (registry+https://github.com/rust-lang/crates.io-index)",
  "cadmpeg-ir 0.6.12 (registry+https://github.com/rust-lang/crates.io-index)",
- "cadmpeg-ir 0.6.12 (git+https://github.com/cadmpeg/cadmpeg?rev=bd50400798c937fafe4610d8e03092c18c211810)",
+ "cadmpeg-ir 0.6.12 (git+https://github.com/volcanonotorious/cadmpeg?rev=65b48cf9d594314304fae6cf266d87f05710a283)",
  "cadmpeg-registry",
  "cavalier_contours",
  "chardetng",

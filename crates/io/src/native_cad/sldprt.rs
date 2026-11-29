@@ -298,3 +298,151 @@ fn constraint(c: &Value) -> Option<Value> {
     };
     Some(json!({ "id": c.get("id"), "sketch": c.get("sketch"), "definition": definition }))
 }
+
+/// One part a SolidWorks assembly places: the part file is another file, named here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SldasmPart {
+    /// The component's name in the assembly (`bracket-2`).
+    pub instance: String,
+    /// The part file's name, without the folder the assembly remembers it in: that folder is
+    /// one on the machine that saved the assembly.
+    pub file: String,
+    /// Where the assembly puts the part, in millimetres: column-major, as
+    /// `solidcraft_doc::Mat`.
+    pub placement: [[f64; 4]; 4],
+}
+
+/// The parts of a SolidWorks assembly, each where the assembly puts it, and what was left out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SldasmParts {
+    pub parts: Vec<SldasmPart>,
+    pub warnings: Vec<String>,
+}
+
+/// The most sub-assembly levels followed, and the most parts placed.
+const ASSEMBLY_MAX_DEPTH: usize = 32;
+const ASSEMBLY_MAX_PARTS: usize = 10_000;
+
+type Rows = [[f64; 4]; 3];
+
+const ROWS_IDENTITY: Rows = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+
+/// The placement `a ∘ b` (`b` first), both as three rows of four.
+fn rows_mul(a: &Rows, b: &Rows) -> Rows {
+    let mut out = [[0.0; 4]; 3];
+    for (r, row) in out.iter_mut().enumerate() {
+        for (c, cell) in row.iter_mut().enumerate() {
+            let last = if c == 3 { a[r][3] } else { 0.0 };
+            *cell = (0..3).map(|k| a[r][k] * b[k][c]).sum::<f64>() + last;
+        }
+    }
+    out
+}
+
+/// An occurrence's placement when it is rigid: finite, with unit perpendicular axes, not mirrored.
+fn rows_of(o: &Value) -> Option<Rows> {
+    let rows = o.get("transform")?.as_array()?;
+    let mut out = [[0.0; 4]; 3];
+    if rows.len() < 3 {
+        return None;
+    }
+    for (row, cells) in out.iter_mut().zip(rows) {
+        let cells = cells.as_array()?;
+        if cells.len() != 4 {
+            return None;
+        }
+        for (cell, v) in row.iter_mut().zip(cells) {
+            *cell = v.as_f64().filter(|v| v.is_finite())?;
+        }
+    }
+    let dot = |a: usize, b: usize| (0..3).map(|k| out[k][a] * out[k][b]).sum::<f64>();
+    let unit = (0..3).all(|a| (0..3).all(|b| (dot(a, b) - if a == b { 1.0 } else { 0.0 }).abs() < 1e-6));
+    let det = out[0][0] * (out[1][1] * out[2][2] - out[1][2] * out[2][1]) - out[0][1] * (out[1][0] * out[2][2] - out[1][2] * out[2][0])
+        + out[0][2] * (out[1][0] * out[2][1] - out[1][1] * out[2][0]);
+    (unit && det > 0.0).then_some(out)
+}
+
+fn column_major(rows: &Rows) -> [[f64; 4]; 4] {
+    let mut m = [[0.0; 4]; 4];
+    for (c, col) in m.iter_mut().enumerate() {
+        for (r, cell) in col.iter_mut().enumerate() {
+            *cell = rows.get(r).map_or(if c == 3 { 1.0 } else { 0.0 }, |row| row[c]);
+        }
+    }
+    m
+}
+
+/// The last component of a path written on Windows or elsewhere.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// The parts the SolidWorks assembly in `bytes` (a file called `name`) places, through its
+/// sub-assemblies, each in the assembly's own coordinates. The assembly holds no part geometry:
+/// each part is a file of its own, which the caller finds and reads. Mates are not read, so the
+/// parts come in where the assembly last left them and nothing holds them together.
+pub(super) fn assembly(name: &str, bytes: &[u8]) -> Result<SldasmParts, String> {
+    crate::limits::check(crate::limits::Kind::Step, bytes.len() as u64).map_err(|e| format!("{name}: {e}"))?;
+    let decoded = cadmpeg_next_sldprt::SldprtCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()).map_err(|e| match e {
+        DecodeFailure::Codec(e) => format!("{name}: could not read this SolidWorks assembly: {e}"),
+        other => format!("{name}: {other}"),
+    })?;
+    let model = serde_json::to_value(&decoded.ir().model).map_err(|e| format!("could not read the assembly: {e}"))?;
+    Ok(placed_parts(&model))
+}
+
+/// [`assembly`], from the model layer (cadmpeg's CADIR 11 wire).
+fn placed_parts(model: &Value) -> SldasmParts {
+    let definitions: HashMap<&str, &Value> = list(model, "/product_definitions").filter_map(|d| Some((s(d, "id")?, d))).collect();
+    let occurrences: HashMap<&str, &Value> = list(model, "/occurrences").filter_map(|o| Some((s(o, "id")?, o))).collect();
+    let used: std::collections::HashSet<&str> = occurrences.values().filter_map(|o| s(o, "prototype")).collect();
+    let mut out = SldasmParts::default();
+    // The assembly itself is the definition no component uses.
+    let mut roots: Vec<&str> =
+        definitions.iter().filter(|(id, d)| !used.contains(**id) && list(d, "/occurrences").next().is_some()).map(|(id, _)| *id).collect();
+    roots.sort_unstable();
+    for root in roots {
+        walk(root, &ROWS_IDENTITY, 0, &definitions, &occurrences, &mut out);
+    }
+    out
+}
+
+fn walk(
+    definition: &str,
+    parent: &Rows,
+    depth: usize,
+    definitions: &HashMap<&str, &Value>,
+    occurrences: &HashMap<&str, &Value>,
+    out: &mut SldasmParts,
+) {
+    let Some(d) = definitions.get(definition) else { return };
+    for o in list(d, "/occurrences").filter_map(Value::as_str).filter_map(|id| occurrences.get(id)) {
+        let label = s(o, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or("a component").to_string();
+        let Some(local) = rows_of(o) else {
+            out.warnings.push(format!("{label}: not imported: its placement mirrors, scales or could not be read"));
+            continue;
+        };
+        let world = rows_mul(parent, &local);
+        let Some(prototype) = s(o, "prototype").and_then(|id| definitions.get(id).map(|d| (id, *d))) else {
+            out.warnings.push(format!("{label}: not imported: the assembly does not say which part it is"));
+            continue;
+        };
+        match (prototype.1.pointer("/storage/kind").and_then(Value::as_str), prototype.1.pointer("/storage/path").and_then(Value::as_str)) {
+            (Some("external"), Some(path)) if !file_name(path).is_empty() => {
+                if out.parts.len() >= ASSEMBLY_MAX_PARTS {
+                    out.warnings.push(format!("{label}: not imported: the assembly places more than {ASSEMBLY_MAX_PARTS} parts"));
+                    return;
+                }
+                out.parts.push(SldasmPart { instance: label, file: file_name(path).to_string(), placement: column_major(&world) });
+            }
+            _ if list(prototype.1, "/occurrences").next().is_some() => {
+                if depth >= ASSEMBLY_MAX_DEPTH {
+                    out.warnings.push(format!("{label}: not imported: its sub-assemblies go deeper than {ASSEMBLY_MAX_DEPTH} levels"));
+                } else {
+                    walk(prototype.0, &world, depth + 1, definitions, occurrences, out);
+                }
+            }
+            _ => out.warnings.push(format!("{label}: not imported: the assembly does not name a part file for it")),
+        }
+    }
+}

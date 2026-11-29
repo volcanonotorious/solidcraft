@@ -35,6 +35,26 @@ pub fn is_history_path(path: &str) -> bool {
     is_freecad_path(path) || is_sldprt_path(path)
 }
 
+/// Is `path` a SolidWorks assembly (`.sldasm`, any case)? It holds no part geometry: it names
+/// part files and places them ([`sldasm_parts`]).
+pub fn is_sldasm_path(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sldasm"))
+}
+
+pub use sldprt::{SldasmPart, SldasmParts};
+
+/// The parts a SolidWorks assembly places, each where the assembly puts it. The parts are files
+/// of their own, found beside the assembly by the caller. Mates are not read.
+pub fn sldasm_parts(bytes: &[u8], file: &str) -> Result<SldasmParts, String> {
+    let name = std::path::Path::new(file).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
+    solidcraft_kernel::guard("cadmpeg assembly", || sldprt::assembly(&name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(|e| {
+        match e {
+            solidcraft_kernel::KernelError::Invalid(m) => m,
+            e => e.to_string(),
+        }
+    })
+}
+
 /// Is this a SolidWorks part's file name (any case)?
 fn is_sldprt_path(path: &str) -> bool {
     std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sldprt"))
