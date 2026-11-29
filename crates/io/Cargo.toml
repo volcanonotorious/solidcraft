@@ -43,6 +43,8 @@ encoding_rs = { workspace = true }
 cadmpeg-core = { workspace = true }
 cadmpeg-ir = { workspace = true }
 cadmpeg-registry = { workspace = true }
+cadmpeg-next-ir = { workspace = true }
+cadmpeg-next-sldprt = { workspace = true }
 # Sheet PNGs (src/paper/png.rs).
 png = { workspace = true }
 tiny-skia = { workspace = true }

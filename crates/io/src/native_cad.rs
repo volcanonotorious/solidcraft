@@ -32,7 +32,12 @@ pub fn is_freecad_path(path: &str) -> bool {
 /// Is this the name of a file whose feature history can be rebuilt: FreeCAD or a SolidWorks part
 /// (any case)?
 pub fn is_history_path(path: &str) -> bool {
-    is_freecad_path(path) || std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sldprt"))
+    is_freecad_path(path) || is_sldprt_path(path)
+}
+
+/// Is this a SolidWorks part's file name (any case)?
+fn is_sldprt_path(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sldprt"))
 }
 
 /// Whether `bytes` are a FreeCAD design, from the contents alone: the file's name is not used
@@ -494,6 +499,9 @@ pub fn native_cad_design(bytes: &[u8], file: &str) -> Result<NativeDesign, Strin
     };
     let theirs: Vec<_> = file_solids.import.bodies.iter().zip(0u64..).filter(|(_, i)| !skip.contains(i)).map(|(b, _)| b.body.clone()).collect();
     design::check_against(&rebuilt, &theirs)?;
+    if is_sldprt_path(file) {
+        design::check_shape(&rebuilt, &theirs)?;
+    }
     Ok(design)
 }
 
@@ -812,6 +820,8 @@ impl<'a> Looks<'a> {
     }
 }
 mod design;
+/// A SolidWorks part's design history, restated for [`design`].
+mod sldprt;
 pub use design::NativeDesign;
 
 mod usd;
@@ -1104,17 +1114,19 @@ mod convert {
 
     /// The design history of a FreeCAD file (`name`), rebuilt.
     pub(super) fn design(name: &str, bytes: &[u8]) -> Result<super::NativeDesign, String> {
+        if crate::native_cad::is_sldprt_path(name) {
+            // A SolidWorks part: its history from cadmpeg's unreleased reader, and its solids
+            // (read as every native file's are) to find the edges of a fillet or chamfer by.
+            let arenas = super::sldprt::arenas(name, bytes)?;
+            let file: Vec<_> =
+                crate::step_import_feature(bytes, name).map_err(|e| e.to_string())?.import.bodies.iter().map(|b| b.body.clone()).collect();
+            return super::design::rebuild(&arenas, &|_| None, &file);
+        }
         let (ir, arenas) = read_design(name, bytes)?;
         let index = std::cell::OnceCell::new();
         let work = WorkBudget::new(EDGE_WORK);
         let edge_point = |id: &str| edge_point(&ir, index.get_or_init(|| ModelIndex::build(&ir)), &work, id);
-        // A SolidWorks part's solids, to find the edges of a fillet or chamfer by.
-        let file: Vec<_> = if ir.native.namespace("sldprt").is_some() {
-            crate::step_import_feature(bytes, name).map(|f| f.import.bodies.iter().map(|b| b.body.clone()).collect()).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        super::design::rebuild(&arenas, &edge_point, &file)
+        super::design::rebuild(&arenas, &edge_point, &[])
     }
 
     /// The sketches of a FreeCAD file (`name`) alone.
@@ -1127,7 +1139,7 @@ mod convert {
     fn read_design(name: &str, bytes: &[u8]) -> Result<(CadIr, super::design::Arenas), String> {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         let (format, decoded) = decode_at(name, &ext, bytes, &ACCEPTED, DecodeDepth::Full)?;
-        if format != "fcstd" && format != "sldprt" {
+        if format != "fcstd" {
             return Err(format!("{format} files carry no feature history to rebuild"));
         }
         let (ir, _, _) = decoded.into_parts();

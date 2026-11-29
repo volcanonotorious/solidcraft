@@ -150,6 +150,11 @@ gethostname = "1"
 cadmpeg-core = "=0.6.12"
 cadmpeg-ir = "=0.6.12"
 cadmpeg-registry = { version = "=0.6.12", default-features = false, features = ["fcstd", "iges", "rhino", "sldprt", "step", "usd"] }
+# This fork: a SolidWorks part's feature history is read by cadmpeg's unreleased code (it reads
+# sketches the 0.6.12 release gets wrong), beside the release the other formats use. Dropped when
+# the pin above moves to a release with the same reader.
+cadmpeg-next-ir = { package = "cadmpeg-ir", git = "https://github.com/cadmpeg/cadmpeg", rev = "bd50400798c937fafe4610d8e03092c18c211810" }
+cadmpeg-next-sldprt = { package = "cadmpeg-codec-sldprt", git = "https://github.com/cadmpeg/cadmpeg", rev = "bd50400798c937fafe4610d8e03092c18c211810" }
 
 # fonts (sketch text outlines; MIT OR Apache-2.0, pure Rust)
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "variable-fonts"] }
