@@ -1,5 +1,5 @@
 //! Manage configuration table. Commands and cell decoding remain in dialogs_motion.
-use super::{cell_value, column_parts, configuration_rules_ui, table, unit_of};
+use super::{cell_value, column_parts, configuration_links_ui, configuration_rules_ui, table, unit_of};
 use crate::ui_kit::BackingTooltipExt as _;
 use crate::{SolveApp, ui_kit};
 use serde_json::{Value, json};
@@ -67,8 +67,10 @@ pub(super) fn configurations_rows(
         let value = app.session.execute("config.table", &json!({})).unwrap_or(Value::Null);
         let mut tb = with_units(app, table(&value));
         tb.occurrence_names = occurrence_names(app);
+        tb.linked_names = configuration_links_ui::labels(&app.session.doc, &tb.occurrence_names);
         rule_editor.table = Some(std::sync::Arc::new((shown_at, value, tb)));
     }
+    rule_editor.linked_rows.refresh(app, ui.ctx());
     let Some(shown) = rule_editor.table.clone() else { return };
     let (_, v, tb) = &*shown;
     let run = |app: &mut SolveApp, error: &mut Option<String>, id: &str, p: Value| {
@@ -107,6 +109,7 @@ pub(super) fn configurations_rows(
                         format!("{}: {joint_name}", tr!("config.suppress_joint"))
                     }
                     "suppress_occurrence" => occurrence_header(tb, name),
+                    configuration_links_ui::KIND => configuration_links_ui::header(tb, name),
                     "suppress_folder" => {
                         let folder_label = app
                             .session
@@ -331,7 +334,7 @@ pub(super) fn configurations_rows(
                                             .map(|value| display_cell(column_parts(column).0, value))
                                             .unwrap_or_default()
                                     });
-                                    let (kind, _) = column_parts(column);
+                                    let (kind, target) = column_parts(column);
                                     if matches!(kind, "suppress" | "suppress_joint" | "suppress_occurrence" | "suppress_folder") {
                                         let (response, toggled) = suppress_box(ui, column, &value);
                                         crate::scenario::publish_handle(&format!("config:new:cell:{column}"), response.rect.center());
@@ -344,7 +347,14 @@ pub(super) fn configurations_rows(
                                         commit |= focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                                         return;
                                     }
-                                    let (response, choice) = value_control(ui, ui.scope_id().with(column), &mut value, kind, &material_names);
+                                    let (response, choice) = value_control(
+                                        ui,
+                                        ui.scope_id().with(column),
+                                        &mut value,
+                                        (kind, target),
+                                        &material_names,
+                                        &rule_editor.linked_rows,
+                                    );
                                     let picked = choice.is_some();
                                     if let Some(choice) = choice {
                                         value = choice;
@@ -411,6 +421,7 @@ pub(super) fn configurations_rows(
                 ("suppress", name) => format!("{} {name}", solidcraft_ui_text::tr_label("Suppress")),
                 ("suppress_joint", name) => format!("{} {name}", tr!("config.suppress_joint")),
                 ("suppress_occurrence", name) => occurrence_header(tb, name),
+                (configuration_links_ui::KIND, name) => configuration_links_ui::header(tb, name),
                 ("suppress_folder", name) => tr!("config.suppress_folder", name = name),
                 (_, name) => name.to_owned(),
             })
@@ -650,6 +661,7 @@ fn column_menu(
                 options.push((tr!("config.add_suppress_occurrence", name = name), json!({"occurrence":id})));
             }
         }
+        options.extend(configuration_links_ui::column_choices(&app.session.doc, tb));
         // A design has many parameters, features and bodies: a filter narrows the list as the
         // Parameters dialog's does. It takes focus as the menu opens, so typing filters at once.
         let search = ui_kit::menu_filter(ui, ui.make_persistent_id("config_column_filter"), filter, "Filter");
@@ -771,6 +783,10 @@ fn column_menu(
                     json!({ "materials": [n] })
                 } else if let Some(n) = p.get("component_appearance") {
                     json!({ "component_appearances": [n] })
+                } else if let Some(n) = p.get("component_configuration") {
+                    json!({ "component_configurations": [n] })
+                } else if let Some(n) = p.get("occurrence_configuration") {
+                    json!({ "occurrence_configurations": [n] })
                 } else if let Some(n) = p.get("face_appearance") {
                     json!({ "face_appearances": [n] })
                 } else {
@@ -818,7 +834,17 @@ fn suppress_box(ui: &mut egui::Ui, column: &str, value: &str) -> (egui::Response
     (response, toggled.then_some(on))
 }
 
-fn value_control(ui: &mut egui::Ui, id: egui::Id, text: &mut String, kind: &str, material_names: &[String]) -> (egui::Response, Option<String>) {
+/// The editor of a cell in the column `column` (its kind and name): the text, and what was picked
+/// from its menu.
+fn value_control(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    text: &mut String,
+    column: (&str, &str),
+    material_names: &[String],
+    linked_rows: &configuration_links_ui::LinkedRows,
+) -> (egui::Response, Option<String>) {
+    let (kind, target) = column;
     let appearance = matches!(kind, "appearance" | "component_appearance" | "face_appearance");
     let mut choice = None;
     let response = if kind == "material" || appearance {
@@ -848,6 +874,8 @@ fn value_control(ui: &mut egui::Ui, id: egui::Id, text: &mut String, kind: &str,
                 }
             }
         })
+    } else if kind == configuration_links_ui::KIND {
+        ui_kit::library_cell(ui, id, text, tr!("insert_design.saved_state"), |ui| choice = linked_rows.menu(ui, target))
     } else {
         ui_kit::cell_editor(ui, id, text, "", false)
     };
@@ -976,7 +1004,7 @@ fn value_cell(
         *error = app.run("config.row", p).err();
     };
     let tab_target = [ui_kit::CellKey::Next, ui_kit::CellKey::Previous].into_iter().any(|key| goes(key).is_some());
-    let (kind, _) = column_parts(column);
+    let (kind, target) = column_parts(column);
     if matches!(kind, "suppress" | "suppress_joint" | "suppress_occurrence" | "suppress_folder") {
         let (response, toggled) = suppress_box(ui, column, value);
         crate::scenario::publish_handle(&format!("config:cell:{name}:{column}"), response.rect.center());
@@ -999,7 +1027,7 @@ fn value_cell(
     let key = (name.to_owned(), column.to_owned());
     let mut text = rule_editor.drafts.get(&key).cloned().unwrap_or_else(|| shown.clone());
     let id = ui.make_persistent_id(&key);
-    let (response, choice) = value_control(ui, id, &mut text, kind, materials);
+    let (response, choice) = value_control(ui, id, &mut text, (kind, target), materials, &rule_editor.linked_rows);
     // Escape blurs the editor before widgets render; discard rather than commit the draft.
     if ui_kit::text_edit_escape_owner(ui.ctx()) == Some(response.id) {
         rule_editor.drafts.remove(&key);

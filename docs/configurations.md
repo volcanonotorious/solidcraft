@@ -1,8 +1,9 @@
 # Design configurations
 
 The configuration table stores named design variants. Add parameter, feature suppression,
-occurrence suppression, physical material, body appearance, component appearance, and semantic
-face appearance columns with `config.configure` or `config.column`.
+occurrence suppression, linked-component configuration, physical material, body appearance,
+component appearance, and semantic face appearance columns with `config.configure` or
+`config.column`.
 The desktop Configuration Table's **Add Column** menu offers the same targets. Material and
 appearance cells have a **Library** picker; their text fields also accept exact saved values.
 
@@ -131,11 +132,48 @@ selection in either case. Save, reopen, undo and redo preserve the selection. Th
 can still open with its last linked bodies when the source file is unavailable.
 
 These commands select a row for a direct linked component or occurrence. They do not override
-an inner linked component separately inside each occurrence of a repeated subassembly.
+an inner linked component separately inside each occurrence of a repeated subassembly. To give
+the inner component another configuration, add rows to the subassembly's own table, as the next
+section describes, and select one of those.
 Edit in Place opens a configured link's source design on the link's selected configuration row,
 and shows that configuration in the Browser banner. On Finish Edit, if Edit in Place switched
 away from another saved row, it restores that original row before saving so links following the
 saved state keep that row selected while still picking up shared edits.
+
+## Switch linked parts with the assembly's configuration
+
+A linked-component column sets which configuration of its own design a linked component shows, so
+activating one row of the assembly can switch several parts at once. Add it from **Add Column**
+(**Configuration of …**), then pick a configuration of the part in each row, or **Saved state**
+to follow the part's file as it was saved. The column covers every occurrence of the component:
+
+```json
+{"command":"config.configure","params":{"component_configurations":[7]}}
+{"command":"config.row","params":{"name":"Long","values":{"component_configuration:7":"M6x30"}}}
+{"command":"config.activate","params":{"row":"Long"}}
+```
+
+A component with several occurrences also offers **Configuration of occurrence … only**
+(`occurrence_configuration` in `config.column`, `occurrence_configurations` in
+`config.configure`). It gives that occurrence a linked component of its own, in the same place
+and with the same joints, and adds the column for it. The other occurrences are unchanged.
+
+Switching keeps the occurrences' positions, joints and names, as **Change Configuration…** does.
+A linked subassembly switches the same way: a row of its table that switches its own linked parts
+switches them here too. The reply to `config.activate` lists what changed in `switched_links`.
+
+Each cell keeps the row's id and creation identity, and its name to show, so renaming the row in
+the part's design keeps the choice. The switch reads the part's file. The assembly's row is not
+activated, and nothing changes, when:
+
+- the part's file is missing or can't be read;
+- the chosen configuration was deleted or replaced in the part's design;
+- the switch would remove a joint, a motion link or a table column, because the chosen
+  configuration doesn't have the geometry it is on.
+
+The message names the component. **Rebuild All** (`config.rebuild_all`) finds these rows without
+activating them. **Break Link** removes the component's column, as there is no design left to
+read another configuration from.
 
 ## Component and face appearances
 

@@ -3076,6 +3076,42 @@ mod tests {
         assert!(opened.configuration_matches());
     }
 
+    /// #22155: the column is saved as `{"component_configuration": id}` and its cell as the linked
+    /// row's id, creation identity and name. A row applied to the document alone leaves the link as
+    /// it is, so the design says it doesn't match until the engine has switched the link.
+    #[test]
+    fn configuration_linked_component_roundtrips() {
+        use crate::config::{Column, ConfigRow, LinkedRow, RowKey, linked_row_text};
+        let mut d = Document::new("configured link");
+        let part = d.add_component(Some("Bolt"), 0).unwrap();
+        d.links.insert(part, crate::DesignLink { path: "bolt.sc".into(), ..Default::default() });
+        let long = LinkedRow { id: 3, identity: Some(7), name: "Long".into() };
+        d.configs.columns = vec![Column::ComponentConfiguration(part)];
+        d.configs.rows = vec![
+            std::sync::Arc::new(ConfigRow { id: d.allocate_id().unwrap(), name: "Saved".into(), cells: vec![String::new()] }),
+            std::sync::Arc::new(ConfigRow { id: d.allocate_id().unwrap(), name: "Big".into(), cells: vec![linked_row_text(Some(&long))] }),
+        ];
+        let saved: serde_json::Value = serde_json::from_str(&d.to_json()).unwrap();
+        assert_eq!(saved["configs"]["columns"], serde_json::json!([{"component_configuration": part}]));
+        let opened = read(&d.to_json()).unwrap();
+        assert_eq!(opened.configs, d.configs);
+        d.apply_configuration("Saved").unwrap();
+        assert!(d.configuration_matches());
+        assert_eq!(d.linked_rows_to_change(RowKey::Name("Big")).unwrap(), [(part, Some(long))]);
+        d.apply_configuration("Big").unwrap();
+        assert!(!d.configuration_matches());
+        let link = d.links.get_mut(&part).unwrap();
+        (link.configuration, link.configuration_identity) = (Some(3), Some(7));
+        assert!(d.configuration_matches());
+        // The row made again on the same id is another one.
+        d.links.get_mut(&part).unwrap().configuration_identity = Some(8);
+        assert!(!d.configuration_matches());
+        // The column goes with the link.
+        d.links.remove(&part);
+        assert_eq!(d.remove_unlinked_configuration_columns(), [part]);
+        assert!(d.configs.columns.is_empty() && d.configs.rows.iter().all(|row| row.cells.is_empty()));
+    }
+
     #[test]
     fn configuration_folder_suppression_roundtrips() {
         use crate::config::{Column, ConfigRow};

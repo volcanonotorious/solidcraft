@@ -106,10 +106,12 @@ pub(crate) fn validate_column_value(column: &Value) -> Result<()> {
     if let Some(target) = column.get("face_appearance") {
         validate_face_target_json(target)?;
     }
-    if let Some(id) = column.get("component_appearance")
-        && id.as_u64().is_none_or(|id| id == 0)
-    {
-        return Err(DocError::Invalid("configuration component ID must be nonzero".into()));
+    for key in ["component_appearance", "component_configuration"] {
+        if let Some(id) = column.get(key)
+            && id.as_u64().is_none_or(|id| id == 0)
+        {
+            return Err(DocError::Invalid("configuration component ID must be nonzero".into()));
+        }
     }
     Ok(())
 }
@@ -532,7 +534,12 @@ impl Document {
     }
 
     pub fn remove_configuration_components(&mut self, ids: &[u64]) {
-        let keep: Vec<bool> = self.configs.columns.iter().map(|c| !matches!(c,Column::ComponentAppearance(id) if ids.contains(id))).collect();
+        let keep: Vec<bool> = self
+            .configs
+            .columns
+            .iter()
+            .map(|c| !matches!(c, Column::ComponentAppearance(id) | Column::ComponentConfiguration(id) if ids.contains(id)))
+            .collect();
         self.retain_configuration_columns(&keep);
         self.appearances.components.retain(|id, _| !ids.contains(id));
     }
@@ -545,7 +552,7 @@ impl Document {
         self.retain_configuration_columns(&keep);
     }
 
-    fn retain_configuration_columns(&mut self, keep: &[bool]) {
+    pub(super) fn retain_configuration_columns(&mut self, keep: &[bool]) {
         // Rows another snapshot shares are copied only when a column actually goes.
         if keep.contains(&false) {
             let mut mask = keep.iter();

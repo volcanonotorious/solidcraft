@@ -1,5 +1,6 @@
 //! Configurations: a table whose rows are variants of the design. Each column is a parameter
-//! expression, feature or joint suppression, body material, or body/component/face appearance.
+//! expression, feature or joint suppression, body material, body/component/face appearance, or the
+//! configuration a linked component shows.
 //! Activating a row sets those values in the design atomically, which then rebuilds as usual.
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ pub use certificates::*;
 #[path = "config_clone.rs"]
 mod clone;
 pub use clone::*;
+#[path = "config_linked.rs"]
+mod linked;
+pub use linked::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +44,9 @@ pub enum Column {
     Appearance(String),
     /// Shared component definition's direct appearance.
     ComponentAppearance(u64),
+    /// The configuration of its own design a linked component shows, in all its placements
+    /// ([`LinkedRow`]).
+    ComponentConfiguration(u64),
     /// A certified semantic face lineage in a shared definition.
     FaceAppearance(ConfigFaceTarget),
     /// Every feature and joint in a timeline folder and its nested folders (by folder id).
@@ -52,7 +59,7 @@ pub struct ConfigRow {
     /// keeps it. Undo can rewind the counter; external links also check [`ConfigTable::row_identity`].
     pub id: u64,
     pub name: String,
-    /// One cell per column: expression, suppression, material name or appearance look.
+    /// One cell per column: expression, suppression, material name, appearance look or linked row.
     pub cells: Vec<String>,
 }
 
@@ -379,6 +386,7 @@ impl Document {
             Column::ComponentAppearance(id) => {
                 Some(self.appearances.components.get(id).and_then(|look| serde_json::to_string(look).ok()).unwrap_or_default())
             }
+            Column::ComponentConfiguration(id) => self.linked_row_current(*id),
             Column::FaceAppearance(target) => {
                 Some(self.config_face_look(target).and_then(|look| serde_json::to_string(&look).ok()).unwrap_or_default())
             }
@@ -415,6 +423,7 @@ impl Document {
             Column::Material(body) => format!("material:{body}"),
             Column::Appearance(body) => format!("appearance:{body}"),
             Column::ComponentAppearance(id) => format!("component_appearance:{id}"),
+            Column::ComponentConfiguration(id) => format!("component_configuration:{id}"),
             Column::FaceAppearance(target) => format!("face_appearance:{}", target.key()),
             Column::SuppressFolder(id) => {
                 let unique = self
@@ -443,7 +452,8 @@ impl Document {
         Ok(id)
     }
 
-    /// Set the design to a row's values (all or nothing).
+    /// Set the design to a row's values (all or nothing). A linked component keeps the
+    /// configuration it shows: see [`Document::linked_rows_to_change`].
     pub fn apply_configuration<'a>(&mut self, row: impl Into<RowKey<'a>>) -> Result<()> {
         self.apply_configuration_with_trace(row).map(|_| ())
     }
@@ -532,6 +542,14 @@ impl Document {
                         None => {
                             next.appearances.components.remove(id);
                         }
+                    }
+                }
+                // Checked only: the engine reads the linked file and changes the link
+                // ([`Document::linked_rows_to_change`]).
+                Column::ComponentConfiguration(id) => {
+                    linked_row_cell(v)?;
+                    if next.design_link(*id).is_none() {
+                        return Err(DocError::Unknown(format!("configuration `{row}`: linked component {id} is gone")));
                     }
                 }
                 Column::FaceAppearance(target) => {
@@ -799,6 +817,13 @@ impl Document {
         if r.cells.len() != self.configs.columns.len() {
             return false;
         }
+        // Applying the row to a copy, as below, leaves the links as they are: compare the cells.
+        if !self.configs.columns.iter().zip(&r.cells).all(|(c, v)| match c {
+            Column::ComponentConfiguration(id) => self.linked_row_matches(*id, v),
+            _ => true,
+        }) {
+            return false;
+        }
         let expected_with_folders =
             (!self.configs.rules.is_empty() || self.configs.columns.iter().any(|column| matches!(column, Column::SuppressFolder(_)))).then(|| {
                 let mut expected = self.clone();
@@ -849,6 +874,8 @@ impl Document {
             Column::Material(body) => self.material_cell(v).is_ok_and(|m| self.materials.get(body) == m.as_ref()),
             Column::Appearance(body) => appearance_cell(v).is_ok_and(|look| self.appearances.bodies.get(body) == look.as_ref()),
             Column::ComponentAppearance(id) => appearance_cell(v).is_ok_and(|look| self.appearances.components.get(id) == look.as_ref()),
+            // Compared above.
+            Column::ComponentConfiguration(_) => true,
             Column::FaceAppearance(target) => appearance_cell(v).is_ok_and(|look| self.config_face_look(target) == look),
         })
     }
