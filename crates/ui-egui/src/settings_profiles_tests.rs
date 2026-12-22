@@ -972,7 +972,8 @@ fn profile_keys_cover_the_current_portable_preferences() {
     // Test change: two more portable keys, browser_indent_guides and browser_color_tabs (#27671).
     // Test change: one more portable key, navigator_position (which corner of the viewport shows the view navigator, #28233).
     // Test change: one more portable key, level_key.
-    assert_eq!(expected.len(), 126);
+    // Test change: one more portable key, cut_buttons (#9507).
+    assert_eq!(expected.len(), 127);
     assert_eq!(actual, expected);
 }
 
