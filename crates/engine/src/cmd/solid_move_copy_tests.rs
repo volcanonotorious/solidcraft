@@ -864,3 +864,186 @@ fn a_part_in_a_turned_component_welded_to_a_root_part_moves_with_it_by_the_world
     assert!(min(&s, &peg).dist(peg_was + ten) < 1e-6, "the part: {:?} from {peg_was:?}", min(&s, &peg));
     assert!(min(&s, "Block").dist(block_was + ten) < 1e-6, "the welded block: {:?} from {block_was:?}", min(&s, "Block"));
 }
+
+/// A plate of 100 x 20 x 10 mm (20000 mm³) at the origin, and beside it a pin of 10 x 10 x 30 mm
+/// (3000 mm³) whose copies, moved by [`ONTO_PLATE`], go through the plate: 10 x 10 x 10 mm of each
+/// copy (1000 mm³) is inside it.
+fn plate_and_pin() -> Session {
+    let mut s = Session { param_check: crate::schema::ParamCheck::Strict, ..Session::default() };
+    run(&mut s, "solid.box", json!({"length": 100, "width": 20, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [5, 40, -10], "body_name": "Pin"}));
+    s
+}
+
+const ONTO_PLATE: [f64; 3] = [20.0, -35.0, 0.0];
+
+/// The bodies of the model by name, each with its volume to the nearest thousandth.
+fn volumes(s: &Session) -> std::collections::BTreeMap<String, f64> {
+    s.model.state().bodies.iter().map(|b| (b.name.clone(), (volume(b) * 1000.0).round() / 1000.0)).collect()
+}
+
+fn want(bodies: &[(&str, f64)]) -> std::collections::BTreeMap<String, f64> {
+    bodies.iter().map(|(name, volume)| ((*name).to_string(), *volume)).collect()
+}
+
+fn reopened(s: &Session) -> Session {
+    Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap())
+}
+
+#[test]
+fn copies_join_cut_or_intersect_the_other_bodies_and_leave_the_copied_one() {
+    // The plate and the part of the copy outside it; the plate less the shared part; the shared part.
+    for (operation, plate) in [("join", 22000.0), ("cut", 19000.0), ("intersect", 1000.0)] {
+        let mut s = plate_and_pin();
+        let before = s.doc.clone();
+        let reply = run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": operation}));
+        assert!(reply["created_bodies"].as_array().is_none_or(Vec::is_empty), "{operation}: {reply}");
+        let expected = want(&[("Pin", 3000.0), ("Plate", plate)]);
+        assert_eq!(volumes(&s), expected, "{operation}");
+        assert_eq!(volumes(&reopened(&s)), expected, "{operation}, reopened");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc, before, "{operation}: one undo step");
+    }
+}
+
+#[test]
+fn several_bodies_are_copied_into_one_operation() {
+    let mut s = plate_and_pin();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [45, 40, -10], "body_name": "Pin B"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Pin", "Pin B"], "copy": true, "translate": ONTO_PLATE, "operation": "cut"}));
+    assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Pin B", 3000.0), ("Plate", 18000.0)]));
+}
+
+#[test]
+fn a_copied_body_is_changed_only_when_it_is_a_target() {
+    let mut s = plate_and_pin();
+    let shift = json!([5, 0, 0]);
+    // The copy overlaps its source and misses the plate: the source stays, and the plate is as it was.
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": shift, "operation": "cut"}));
+    assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 20000.0)]));
+    // The same when the body is copied as what a feature made.
+    let pin = s.doc.features.iter().find(|f| f.body_names.iter().any(|n| n == "Pin")).unwrap().id;
+    run(&mut s, "solid.move", json!({"body_features": [pin], "copy": true, "translate": shift, "operation": "cut"}));
+    assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 20000.0)]));
+    // Named as the target, the pin is joined with its own copy: 15 x 10 x 30 mm.
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": shift, "operation": "join", "targets": ["Pin"]}));
+    assert_eq!(volumes(&s), want(&[("Pin", 4500.0), ("Plate", 20000.0)]));
+}
+
+#[test]
+fn copies_change_only_the_targets_they_are_given() {
+    let mut s = plate_and_pin();
+    // On top of the plate, where the copy goes through both.
+    run(&mut s, "solid.box", json!({"length": 100, "width": 20, "height": 5, "corner": [0, 0, 10], "body_name": "Cover"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "cut", "targets": ["Cover"]}));
+    // The cover is 100 x 20 x 5 mm, less 10 x 10 x 5.
+    assert_eq!(volumes(&s), want(&[("Cover", 9500.0), ("Pin", 3000.0), ("Plate", 20000.0)]));
+    let error = s
+        .execute("solid.move", &json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "cut", "targets": ["Lid"]}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("`targets` must list existing bodies"), "{error}");
+}
+
+#[test]
+fn a_join_with_no_other_body_keeps_the_copy_as_a_body_and_says_so() {
+    let mut s = Session::default();
+    cube20(&mut s, "Cube");
+    let reply = run(&mut s, "solid.move", json!({"bodies": ["Cube"], "copy": true, "translate": [50, 0, 0], "operation": "join"}));
+    let copy = created(&reply);
+    assert_eq!(volumes(&s), want(&[("Cube", 8000.0), (&copy, 8000.0)]));
+    let note = s.model.result(reply["feature"].as_u64().unwrap()).unwrap().warning.clone().unwrap_or_default();
+    assert!(note.contains("no other body to join"), "{note}");
+}
+
+#[test]
+fn an_operation_is_refused_where_nothing_is_copied_as_a_body() {
+    let mut s = plate_and_pin();
+    let before = s.doc.clone();
+    for (params, says) in [
+        (json!({"bodies": ["Pin"], "translate": ONTO_PLATE, "operation": "cut"}), "set `copy` to true"),
+        (json!({"bodies": ["Pin"], "copy": false, "translate": ONTO_PLATE, "operation": "join"}), "set `copy` to true"),
+        (json!({"occurrences": [[1]], "copy": true, "translate": ONTO_PLATE, "operation": "cut"}), "copied as a component"),
+        (json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "weld"}), "operation"),
+    ] {
+        let error = s.execute("solid.move", &params).unwrap_err().to_string();
+        assert!(error.contains(says), "{params}: {error}");
+        assert_eq!(s.doc, before, "{params}");
+    }
+    // New is what a move did before it had an operation, so it is saved without one.
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "new"}));
+    assert_eq!(s.model.state().bodies.len(), 3);
+    let saved = serde_json::to_value(&s.doc.features.last().unwrap().kind).unwrap();
+    assert!(!saved.to_string().contains("operation"), "{saved}");
+}
+
+#[test]
+fn a_copy_with_an_operation_follows_its_source_and_can_be_edited() {
+    let mut s = plate_and_pin();
+    let id = run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "cut"}))["feature"].clone();
+    // A wider pin cuts a wider slot: 20 x 10 x 10 mm.
+    let pin = s.doc.features.iter().find(|f| f.body_names.iter().any(|n| n == "Pin")).unwrap().id;
+    run(
+        &mut s,
+        "timeline.redefine",
+        json!({"feature": pin, "command": "solid.box", "params": {"length": 20, "width": 10, "height": 30, "corner": [5, 40, -10]}}),
+    );
+    assert_eq!(volumes(&s), want(&[("Pin", 6000.0), ("Plate", 18000.0)]));
+    let edit = |operation: &str, targets: Value| {
+        let params = json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": operation, "targets": targets});
+        json!({"feature": id, "command": "solid.move", "params": params})
+    };
+    // 6000 mm³ of pin, of which 2000 is in the plate.
+    run(&mut s, "timeline.redefine", edit("join", json!([])));
+    assert_eq!(volumes(&s), want(&[("Pin", 6000.0), ("Plate", 24000.0)]));
+    run(&mut s, "timeline.redefine", edit("intersect", json!(["Plate"])));
+    assert_eq!(volumes(&s), want(&[("Pin", 6000.0), ("Plate", 2000.0)]));
+    run(&mut s, "timeline.redefine", edit("new", json!([])));
+    assert_eq!(volumes(&s).values().copied().collect::<Vec<_>>(), [6000.0, 6000.0, 20000.0]);
+}
+
+#[test]
+fn a_copy_of_a_placed_body_cuts_where_the_copy_is_shown() {
+    for turned in [false, true] {
+        let mut s = Session { param_check: crate::schema::ParamCheck::Strict, ..Session::default() };
+        run(&mut s, "solid.box", json!({"length": 100, "width": 20, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        run(&mut s, "component.create", json!({"name": "Tool", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 10, "width": 4, "height": 30, "corner": [0, 0, -10], "body_name": "Pin"}));
+        let mut placement = json!({"occurrence": "Tool:1", "translate": [30, 40, 0]});
+        if turned {
+            placement["axis"] = json!([0, 0, 1]);
+            placement["angle"] = json!("90 deg");
+        }
+        run(&mut s, "occurrence.move", placement);
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        // The pin stands at y 40; its copy 35 mm lower goes through the plate, 10 x 4 mm either way.
+        run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [0, -35, 0], "operation": "cut"}));
+        assert_eq!(volumes(&s), want(&[("Pin", 1200.0), ("Plate", 19600.0)]), "turned: {turned}");
+        // Turned, the slot runs from x 26 to 30, as made from 30 to 40. The plate cut off at x 32
+        // (32 x 20 x 10 mm) has all 400 mm³ of the turned slot in it, or 2 x 4 x 10 of the other.
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length": 100, "width": 40, "height": 40, "corner": [32, -10, -10], "operation": "cut", "targets": ["Plate"]}),
+        );
+        assert_eq!(volumes(&s)["Plate"], if turned { 6000.0 } else { 6320.0 }, "turned: {turned}");
+    }
+}
+
+#[test]
+fn a_pattern_repeats_a_copy_that_cuts() {
+    let mut s = plate_and_pin();
+    let id = run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "cut"}))["feature"].clone();
+    // Two more holes, 25 and 50 mm along the plate.
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [id], "dir1": [1, 0, 0], "count1": 3, "spacing1": 25}));
+    assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 17000.0)]));
+}
+
+#[test]
+fn a_pattern_of_a_copy_that_cuts_leaves_the_copied_body_too() {
+    let mut s = plate_and_pin();
+    let id = run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [12, -35, 0], "operation": "cut"}))["feature"].clone();
+    // The way back, 37 mm along (-12, 35): the second copy lands right where the pin itself stands.
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [id], "dir1": [-12, 35, 0], "count1": 2, "spacing1": 37}));
+    assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 19000.0)]));
+}

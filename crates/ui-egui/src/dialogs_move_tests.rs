@@ -4794,3 +4794,126 @@ fn rotate_pivot_takes_a_sketch_point_on_another_copy() {
     let got = sel_point(&h.app, d, Some(&Sel::PlacedSketchPoint { sketch, id: "q".into(), path: vec![copy] })).expect("a point");
     near(got, Vec3::new(5.0, 45.0, 10.0));
 }
+
+/// A plate of 100 x 20 x 10 mm and a pin of 10 x 10 x 30 mm beside it, with Move/Copy open on the
+/// pin in Translate, Create Copy ticked, set to put the copy through the plate (#24379).
+fn copying_a_pin_onto_a_plate() -> crate::scenario::Harness {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"})).unwrap();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [5, 40, -10], "body_name": "Pin"})).unwrap();
+    h.app.start("solid.move");
+    let mut d = h.app.dialog.take().unwrap();
+    switch_type(&h.app, &mut d, TRANSLATE);
+    d.inputs[0].items = vec![body("Pin")];
+    d.extra.insert("copy".into(), json!(true));
+    if let Kind::Move { x, y, .. } = &mut d.kind {
+        (*x, *y) = ("20 mm".into(), "-35 mm".into());
+    }
+    h.app.dialog = Some(d);
+    h.frames(2);
+    h
+}
+
+fn set_operation(h: &mut crate::scenario::Harness, op: usize) {
+    if let Some(Kind::Move { operation, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+        *operation = op;
+    }
+    h.frames(2);
+}
+
+fn target_bodies(h: &crate::scenario::Harness) -> Option<Vec<String>> {
+    crate::dialogs::targets::bodies(h.app.dialog.as_ref().unwrap())
+}
+
+fn volume_of(h: &crate::scenario::Harness, name: &str) -> f64 {
+    solidcraft_engine::kernel::measure(&h.app.session.model.state().body(name).unwrap().body).unwrap().volume
+}
+
+/// #24379: with Create Copy, the Operation cuts the copy from the other bodies: 10 x 10 x 10 mm of
+/// the 100 x 20 x 10 plate. Reopened, the window shows the operation, and can change it.
+#[test]
+fn a_copy_cuts_the_bodies_it_lands_on_and_the_edit_shows_it() {
+    let mut h = copying_a_pin_onto_a_plate();
+    assert_eq!(target_bodies(&h), None, "a new body changes no others");
+    set_operation(&mut h, crate::op_auto::CUT);
+    assert_eq!(target_bodies(&h), Some(Vec::new()), "Target Bodies start at All");
+    press_ok(&mut h);
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert!((volume_of(&h, "Plate") - 19000.0).abs() < 1e-6);
+    assert!((volume_of(&h, "Pin") - 3000.0).abs() < 1e-6);
+    assert_eq!(h.app.session.model.state().bodies.len(), 2);
+
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.edit_feature(id);
+    h.frames(2);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(matches!(d.kind, Kind::Move { mode: TRANSLATE, operation: crate::op_auto::CUT, .. }));
+    assert!(copies(d));
+    assert_eq!(target_bodies(&h), Some(Vec::new()));
+    // Join: the plate and the 2000 mm³ of the copy outside it.
+    set_operation(&mut h, crate::op_auto::JOIN);
+    press_ok(&mut h);
+    assert!((volume_of(&h, "Plate") - 22000.0).abs() < 1e-6);
+}
+
+/// The operation is what copies of bodies do: it goes with Create Copy, and stays with its Target
+/// Bodies when the Move Type changes.
+#[test]
+fn the_operation_goes_with_create_copy_and_stays_with_the_move_type() {
+    let mut h = copying_a_pin_onto_a_plate();
+    set_operation(&mut h, crate::op_auto::CUT);
+    crate::dialogs::targets::pick(h.app.dialog.as_mut().unwrap(), &h.app.session, &["Plate"]);
+    h.frames(2);
+    let mut d = h.app.dialog.take().unwrap();
+    switch_type(&h.app, &mut d, POINT_TO_POINT);
+    h.app.dialog = Some(d);
+    h.frames(2);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(matches!(d.kind, Kind::Move { mode: POINT_TO_POINT, operation: crate::op_auto::CUT, .. }));
+    assert_eq!(target_bodies(&h), Some(vec!["Plate".to_string()]));
+    let p = params(&h.app, d).unwrap();
+    assert_eq!((&p["copy"], &p["operation"]), (&json!(true), &json!("cut")), "{p}");
+
+    h.app.dialog.as_mut().unwrap().extra.insert("copy".into(), json!(false));
+    h.frames(2);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(matches!(d.kind, Kind::Move { operation: 0, .. }));
+    assert_eq!(target_bodies(&h), None);
+    assert!(params(&h.app, d).unwrap().get("operation").is_none());
+}
+
+/// Point to Point runs one move per To point, so each copy cuts; what would make one copy depend
+/// on another is refused in words.
+#[test]
+fn each_to_point_of_a_copy_cuts_and_what_cannot_repeat_is_refused() {
+    let mut h = copying_a_pin_onto_a_plate();
+    let mut d = h.app.dialog.take().unwrap();
+    d.extra.remove("chain");
+    d.kind = kind(POINT_TO_POINT, &h.app.session.doc);
+    d.inputs = inputs(POINT_TO_POINT);
+    let at = |x: f64, y: f64| Sel::Vertex { body: String::new(), point: Vec3::new(x, y, -10.0) };
+    d.inputs[0].items = vec![body("Pin")];
+    d.inputs[1].items = vec![at(5.0, 40.0)];
+    d.inputs[2].items = vec![at(25.0, 5.0), at(55.0, 5.0)];
+    h.app.dialog = Some(d);
+    set_operation(&mut h, crate::op_auto::CUT);
+
+    crate::dialogs::targets::pick(h.app.dialog.as_mut().unwrap(), &h.app.session, &["Pin"]);
+    h.frames(2);
+    let error = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_err();
+    assert!(error.contains("copied body"), "{error}");
+    crate::dialogs::targets::clear(h.app.dialog.as_mut().unwrap());
+    set_operation(&mut h, 3);
+    let error = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_err();
+    assert!(error.contains("one To point"), "{error}");
+
+    set_operation(&mut h, crate::op_auto::CUT);
+    crate::dialogs::confirm(&mut h.app);
+    h.settle();
+    assert!(h.app.dialog.is_none(), "OK ran");
+    // Two holes of 1000 mm³ each, in one undo step.
+    assert!((volume_of(&h, "Plate") - 18000.0).abs() < 1e-6);
+    assert_eq!(h.app.session.model.state().bodies.len(), 2);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert!((volume_of(&h, "Plate") - 20000.0).abs() < 1e-6);
+}

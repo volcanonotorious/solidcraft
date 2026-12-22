@@ -1845,7 +1845,7 @@ pub(crate) fn absorb(before: &ModelState, after: &ModelState, f: &Feature, weigh
     if f.kind.is_sheet()
         || matches!(
             f.kind,
-            FeatureKind::Move { .. }
+            FeatureKind::Move { operation: crate::Operation::NewBody, .. }
                 | FeatureKind::Align { .. }
                 | FeatureKind::Rest { .. }
                 | FeatureKind::BodyTransfer { .. }

@@ -841,6 +841,7 @@ pub(crate) fn inherited_edge_predecessor(b: &ModelBody, edge: usize) -> Option<(
         | FeatureKind::Coil { operation: Operation::Join, .. }
         | FeatureKind::BoundaryFill { operation: Operation::Join, .. }
         | FeatureKind::Thicken { operation: Operation::Join, .. }
+        | FeatureKind::Move { copy: true, operation: Operation::Join, .. }
         | FeatureKind::SurfaceNetwork { operation: Operation::Join, .. } => {}
         _ => return None,
     }

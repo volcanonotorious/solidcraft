@@ -1823,6 +1823,24 @@ pub struct MoveParams {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
     pub copy: Option<bool>,
+    /// What the copies do with other bodies. Default: new, each copy a body of its own. Join, cut
+    /// and intersect need `copy: true` and `bodies` or `body_features`, not `occurrences`; the
+    /// copied bodies stay as they are.
+    #[serde(default)]
+    pub operation: Option<OperationParam>,
+    /// The bodies a join, cut or intersect changes. Default: every body in the active component
+    /// except the copied ones (an intersect removes those the copies don't meet). A copied body
+    /// takes part only when it is listed. Ignored when `participants` lists bodies.
+    #[serde(default)]
+    pub targets: Option<StringList>,
+    /// True with no `targets`: a Join, Cut or Intersect takes every body it touches each time
+    /// the model rebuilds, hidden or not, except the copied ones: the window's All.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub all_bodies_touched: Option<bool>,
+    /// What a join makes of pieces that share no face. Default: separate.
+    #[serde(default)]
+    pub touching: Option<TouchingParam>,
     /// Construction features (names or feature ids) moved with the bodies, such as a Center Pole
     /// held by fixed points.
     #[serde(default)]

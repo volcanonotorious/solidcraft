@@ -2442,6 +2442,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                     choices.push((tr!(app, "move.keep_axes"), "keep_axes"));
                 }
                 extra_options(host, "move_options", &mut d.extra, &choices);
+                crate::dialogs_move::operation_row(host, d);
             }
         }
         Kind::Primitive { cmd, fields, operation, at, .. } => {

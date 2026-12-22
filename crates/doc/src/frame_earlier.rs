@@ -127,7 +127,7 @@ pub fn earlier_tools(
                 }
                 continue;
             }
-            FeatureKind::Move { bodies, body_features, .. } => {
+            FeatureKind::Move { bodies, body_features, operation: crate::Operation::NewBody, .. } => {
                 (bodies.as_slice(), body_features.as_slice(), move_matrix(vals, &g.kind).into_iter().collect())
             }
             FeatureKind::Pattern { features, bodies, .. } => {

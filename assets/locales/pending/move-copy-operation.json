@@ -1,0 +1,42 @@
+{
+  "en": {
+    "dialog.move_operation_copied_target": "With several To points, a copied body can't be one of the Target Bodies: each copy would change the next one. Remove it from Target Bodies, or use one To point.",
+    "dialog.move_operation_one_intersect": "Intersect works with one To point: remove the others, or choose Join or Cut.",
+    "dialog.move_targets_tip": "Set to All, the copies change every body they meet, even hidden bodies, but not the bodies being copied. Intersect also removes a body no copy reaches."
+  },
+  "ar": {
+    "dialog.move_operation_copied_target": "مع عدة نقاط وجهة، لا يمكن أن يكون الجسم المنسوخ من الأجسام الهدف: كل نسخة ستغيّر النسخة التالية. أزله من الأجسام الهدف، أو استخدم نقطة وجهة واحدة.",
+    "dialog.move_operation_one_intersect": "يعمل التقاطع مع نقطة وجهة واحدة: أزل النقاط الأخرى، أو اختر الضم أو القص.",
+    "dialog.move_targets_tip": "عند ضبطها على الكل، تغيّر النسخ كل جسم تلتقي به، حتى الأجسام المخفية، لكن ليس الأجسام التي يجري نسخها. ويحذف التقاطع أيضًا كل جسم لا تصل إليه أي نسخة."
+  },
+  "de": {
+    "dialog.move_operation_copied_target": "Bei mehreren Punkten unter „Bis“ kann ein kopierter Körper kein Zielkörper sein: Jede Kopie würde die nächste verändern. Entfernen Sie ihn aus den Zielkörpern oder verwenden Sie nur einen Punkt.",
+    "dialog.move_operation_one_intersect": "„Schnitt“ geht nur mit einem Punkt unter „Bis“: Entfernen Sie die anderen oder wählen Sie „Verbinden“ oder „Ausschneiden“.",
+    "dialog.move_targets_tip": "Auf Alle gesetzt, verändern die Kopien jeden Körper, den sie treffen, auch ausgeblendete, aber nicht die kopierten Körper. „Schnitt“ entfernt außerdem jeden Körper, den keine Kopie erreicht."
+  },
+  "he": {
+    "dialog.move_operation_copied_target": "עם כמה נקודות יעד, גוף מועתק לא יכול להיות אחד מגופי היעד: כל עותק ישנה את העותק הבא. הסירו אותו מגופי היעד, או השתמשו בנקודת יעד אחת.",
+    "dialog.move_operation_one_intersect": "חיתוך משותף עובד עם נקודת יעד אחת: הסירו את האחרות, או בחרו איחוד או הסרה.",
+    "dialog.move_targets_tip": "כשמוגדר הכל, העותקים משנים כל גוף שהם פוגשים, גם גופים מוסתרים, אבל לא את הגופים המועתקים. חיתוך משותף גם מוחק גוף שאף עותק לא מגיע אליו."
+  },
+  "ja": {
+    "dialog.move_operation_copied_target": "移動先の点が複数あるときは、コピー元のボディをターゲットボディにできません。コピーするたびに次のコピーが変わってしまうためです。ターゲットボディから外すか、移動先の点を 1 つにしてください。",
+    "dialog.move_operation_one_intersect": "交差で使える移動先の点は 1 つだけです。ほかの点を外すか、結合または切り取りを選んでください。",
+    "dialog.move_targets_tip": "すべてに設定すると、コピーは非表示のボディも含めて、接するすべてのボディを変更します。コピー元のボディは変更しません。交差では、どのコピーも届かないボディは削除されます。"
+  },
+  "ko": {
+    "dialog.move_operation_copied_target": "대상 점이 여러 개이면 복사되는 바디를 대상 바디로 쓸 수 없습니다. 각 복사본이 다음 복사본을 바꾸기 때문입니다. 대상 바디에서 제거하거나 대상 점을 하나만 사용하세요.",
+    "dialog.move_operation_one_intersect": "교차는 대상 점 하나에서만 작동합니다. 다른 점을 제거하거나 접합 또는 잘라내기를 선택하세요.",
+    "dialog.move_targets_tip": "전체로 설정하면 복사본은 숨긴 바디를 포함해 만나는 모든 바디를 바꾸지만, 복사되는 바디는 바꾸지 않습니다. 교차는 어떤 복사본도 닿지 않는 바디를 제거합니다."
+  },
+  "vi": {
+    "dialog.move_operation_copied_target": "Khi có nhiều điểm đến, thân được sao chép không thể nằm trong Các khối mục tiêu: mỗi bản sao sẽ làm thay đổi bản sao tiếp theo. Hãy bỏ nó khỏi Các khối mục tiêu, hoặc chỉ dùng một điểm đến.",
+    "dialog.move_operation_one_intersect": "Giao nhau chỉ dùng được với một điểm đến: hãy bỏ các điểm khác, hoặc chọn Nối liền hay Cắt.",
+    "dialog.move_targets_tip": "Khi đặt là Tất cả, các bản sao thay đổi mọi thân mà chúng gặp, kể cả các thân bị ẩn, nhưng không thay đổi các thân đang được sao chép. Giao nhau cũng xóa thân nào không bản sao nào chạm tới."
+  },
+  "zh": {
+    "dialog.move_operation_copied_target": "有多个终点时，被复制的实体不能作为目标实体：每个副本都会改变下一个副本。请将其从目标实体中移除，或只使用一个终点。",
+    "dialog.move_operation_one_intersect": "相交只能使用一个终点：请移除其他点，或选择连接或剪切。",
+    "dialog.move_targets_tip": "设为全部时，副本会更改其接触到的所有实体，包括隐藏的实体，但不更改被复制的实体。相交还会删除没有任何副本触及的实体。"
+  }
+}

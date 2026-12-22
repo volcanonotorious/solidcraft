@@ -584,10 +584,12 @@ pub static COMMANDS: &[CommandSpec] = &[
             "matrix?: rigid row-major 3x4 or 4x4, flat or rows (instead of translate/axis/angle/origin); ",
             "tolerance?: matrix rotation tolerance (default 1e-9, at most 1e-3); ",
             "copy?: bool (default false; true keeps originals and transforms copies); ",
+            "operation?: new|join|cut|intersect (only with copy, default new: what the copies do with other bodies); ",
+            "targets?: [names] (the bodies a join, cut or intersect changes; default: every body in the active component except the copied ones); ",
             "carry?: [construction names or ids] (also moved with the bodies, e.g. a Center Pole at fixed points); ",
             "leave?: [construction names or ids] (built on the bodies but left where they are); ",
             "occurrences?: [occurrence paths, root first] (only with copy: copies each component independently and transforms the copies in world space; reply lists them in occurrences)",
-            feature_common_doc!(),
+            feature_common_doc!(all_bodies_touched),
         )),
 ];
 
@@ -1592,8 +1594,10 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
             | FeatureKind::Cone { .. }
             | FeatureKind::Wedge { .. }
     );
+    // So are those of a move whose copies join, cut or intersect (#24379).
+    let operated_move = matches!(&kind, FeatureKind::Move { operation, .. } if !operation.is_new_body());
     let (participants, key) = match string_list(UNKNOWN_COMMAND, p, "participants")? {
-        v if v.is_empty() && primitive => (string_list(UNKNOWN_COMMAND, p, "targets")?, "targets"),
+        v if v.is_empty() && (primitive || operated_move) => (string_list(UNKNOWN_COMMAND, p, "targets")?, "targets"),
         v => (v, "participants"),
     };
     let part_scope = matches!(participants.as_slice(), [one] if one.starts_with(solidcraft_doc::PART_SCOPE));
@@ -4821,6 +4825,7 @@ fn move_bodies_as_given(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("copy").is_some_and(|v| !v.is_boolean()) {
         return Err(bad(cmd, "copy must be a boolean"));
     }
+    move_operation(p)?;
     let body_features = feature_body_refs(s, p, "body_features", cmd)?;
     if !body_features.is_empty() && copied_components(p)?.is_some() {
         return Err(bad(cmd, "cannot combine `body_features` with component `occurrences` in one move"));
@@ -4835,6 +4840,9 @@ fn move_bodies_as_given(s: &mut Session, p: &Value) -> Result<Value> {
         // Bodies in differently placed frames: one Move feature per frame, each moving its bodies
         // by the world vector and turn mapped into that frame (#9660).
         if let Some(moves) = crate::frames::split_move(s, p)? {
+            if !move_operation(p)?.is_new_body() {
+                return Err(bad(cmd, "the copied bodies are in components placed differently: join, cut or intersect with one of them at a time"));
+            }
             return move_split(s, &moves);
         }
     }
@@ -5058,6 +5066,31 @@ fn move_turn_about(s: &Session, p: &Value, cmd: &str) -> Result<Option<solidcraf
     Ok(Some(geo))
 }
 
+/// What a move's copies do with other bodies (`operation`, #24379): new bodies, unless it says
+/// otherwise. Only copies of bodies join, cut or intersect: a body moved in place, and a component,
+/// which is copied as a component, are refused with what to do instead.
+fn move_operation(p: &Value) -> Result<Operation> {
+    let cmd = "solid.move";
+    let operation = match p.get("operation").filter(|v| !v.is_null()) {
+        None => Operation::NewBody,
+        Some(v) => v
+            .as_str()
+            .filter(|o| !Operation::names_new_component(o))
+            .and_then(Operation::parse)
+            .ok_or_else(|| bad(cmd, "operation must be new, join, cut or intersect"))?,
+    };
+    if operation.is_new_body() {
+        return Ok(operation);
+    }
+    if bool_(p, "copy") != Some(true) {
+        return Err(bad(cmd, "`operation` is what the copies do: set `copy` to true, or use solid.combine after the move"));
+    }
+    if p.get("occurrences").and_then(Value::as_array).is_some_and(|o| !o.is_empty()) {
+        return Err(bad(cmd, "a component is copied as a component: to join, cut or intersect, copy its `bodies` instead of `occurrences`"));
+    }
+    Ok(operation)
+}
+
 fn move_body_feature(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "solid.move";
     let bodies = string_list(cmd, p, "bodies")?;
@@ -5086,7 +5119,9 @@ fn move_body_feature(s: &mut Session, p: &Value) -> Result<Value> {
     if !copy_frames.is_empty() && (copy_frames.len() != bodies.len() || copy_frames.iter().any(|m| !solidcraft_doc::valid_transfer_matrix(m))) {
         return Err(bad(cmd, "invalid copy placements"));
     }
-    let sources = if copy { resolved_body_names(s, &bodies, &body_features) } else { Vec::new() };
+    let operation = move_operation(p)?;
+    // A copy that joins, cuts or intersects leaves no body of its own to look like its source.
+    let sources = if copy && operation.is_new_body() { resolved_body_names(s, &bodies, &body_features) } else { Vec::new() };
     // The joints on the parts whose bodies move keep them where they are moved (#26624): the
     // refresh that adds the feature solves them.
     if !copy && !s.doc.assembly.joints.is_empty() {
@@ -5110,6 +5145,7 @@ fn move_body_feature(s: &mut Session, p: &Value) -> Result<Value> {
             copy_frames,
             carry: construction_ids(s, cmd, p, "carry")?,
             leave: construction_ids(s, cmd, p, "leave")?,
+            operation,
         },
     );
     // A Move that was refused leaves no hold for a later refresh.
@@ -5169,7 +5205,9 @@ pub(crate) fn copy_sources_of(s: &Session, feature_id: Option<u64>, kind: &Featu
             Some(solidcraft_doc::plain(bodies))
         }
         FeatureKind::Mirror { bodies, combine, .. } if !bodies.is_empty() && (!*combine || bodies.len() == 1) => Some(solidcraft_doc::plain(bodies)),
-        FeatureKind::Move { bodies, body_features, copy: true, .. } if !bodies.is_empty() || !body_features.is_empty() => {
+        FeatureKind::Move { bodies, body_features, copy: true, operation: Operation::NewBody, .. }
+            if !bodies.is_empty() || !body_features.is_empty() =>
+        {
             if body_features.is_empty() {
                 Some(solidcraft_doc::plain(bodies))
             } else {

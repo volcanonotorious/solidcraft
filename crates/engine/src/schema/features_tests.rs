@@ -21,6 +21,7 @@ fn schemas_and_the_key_check_agree() {
         input_schema_for::<MoveParams>(),
         &[
             "about",
+            "all_bodies_touched",
             "angle",
             "axis",
             "bodies",
@@ -33,9 +34,12 @@ fn schemas_and_the_key_check_agree() {
             "matrix",
             "name",
             "occurrences",
+            "operation",
             "origin",
             "participants",
+            "targets",
             "tolerance",
+            "touching",
             "translate",
         ],
     );

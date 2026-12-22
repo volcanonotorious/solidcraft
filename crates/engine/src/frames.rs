@@ -319,7 +319,7 @@ fn table(id: &str) -> &'static [(&'static str, K)] {
         // Paste Look assigns the copied look to the targets `appearance.assign` takes, picked
         // where they are shown.
         "appearance.assign" | "appearance.paste" => &[("faces", Picks), ("bodies", Body), ("body", Body)],
-        "solid.move" => &[("bodies", Body), ("translate", Delta), ("axis", Dir), ("origin", Moved)],
+        "solid.move" => &[("bodies", Body), ("translate", Delta), ("axis", Dir), ("origin", Moved), ("targets", Body), ("participants", Body)],
         // A combine's tools keep the names of further placements (`Drill (Hinge:2)`): each cuts
         // where its own occurrence puts it, not at the component's first placement (#20040). So
         // does its target: the combine itself makes that placement independent, which needs to

@@ -371,6 +371,11 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// Whether what a feature makes stays a body of its own.
+    pub fn is_new_body(&self) -> bool {
+        *self == Operation::NewBody
+    }
+
     /// Whether `s` spells New Component: a New Body that goes into a component of its own, which
     /// `solid.extrude` makes. [`Self::parse`] reads it as New Body.
     pub fn names_new_component(s: &str) -> bool {
@@ -4608,6 +4613,11 @@ pub enum FeatureKind {
         /// after the source-local move. Empty in older designs, which copy local geometry.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         copy_frames: Vec<crate::Mat>,
+        /// With `copy`: whether each copy stays a body of its own, or joins, cuts or intersects
+        /// other bodies (#24379), which are the feature's participants, else every body of its
+        /// component but those it copies.
+        #[serde(default, skip_serializing_if = "Operation::is_new_body")]
+        operation: Operation,
     },
     /// A non-parametric base feature: bodies imported from a STEP file, or from a file read
     /// through cadmpeg as B-rep records. The STEP text or the records are kept in the design
@@ -6751,6 +6761,13 @@ impl FeatureKind {
             | FeatureKind::LivingHinge { target_features, .. } => !target_features.is_empty(),
             _ => false,
         }
+    }
+
+    /// Whether this feature leaves body `name` alone unless it is named as a target: a body a
+    /// Move copies to join, cut or intersect others with (#24379). A copy that overlaps its own
+    /// source would otherwise change it, and with it every later copy of it.
+    pub(crate) fn spares_body(&self, name: &str) -> bool {
+        matches!(self, FeatureKind::Move { bodies, operation, .. } if !operation.is_new_body() && bodies.iter().any(|b| b.0 == name))
     }
 
     /// Upstream features whose live created bodies are dynamically targeted by this feature's
@@ -9376,7 +9393,9 @@ impl Document {
                         !bodies.is_empty() && components.is_empty() && occurrences.is_empty()
                     }
                     FeatureKind::Mirror { bodies, .. } => !bodies.is_empty(),
-                    FeatureKind::Move { bodies, body_features, copy: true, .. } => !bodies.is_empty() || !body_features.is_empty(),
+                    FeatureKind::Move { bodies, body_features, copy: true, operation: Operation::NewBody, .. } => {
+                        !bodies.is_empty() || !body_features.is_empty()
+                    }
                     _ => false,
                 }
         });
@@ -9397,7 +9416,9 @@ impl Document {
                         !bodies.is_empty() && components.is_empty() && occurrences.is_empty()
                     }
                     FeatureKind::Mirror { bodies, .. } => !bodies.is_empty(),
-                    FeatureKind::Move { bodies, body_features, copy: true, .. } => !bodies.is_empty() || !body_features.is_empty(),
+                    FeatureKind::Move { bodies, body_features, copy: true, operation: Operation::NewBody, .. } => {
+                        !bodies.is_empty() || !body_features.is_empty()
+                    }
                     _ => false,
                 };
                 if !is_copy {
@@ -11285,7 +11306,9 @@ impl<'a> BodyCreators<'a> {
                     (!bodies.iter().any(|b| b.0.as_str() == body)).then_some(CopyMaterialSources::Unanimous(bodies.as_slice()))
                 }
             }
-            FeatureKind::Move { bodies, body_features, copy: true, .. } if !bodies.is_empty() || !body_features.is_empty() => {
+            FeatureKind::Move { bodies, body_features, copy: true, operation: Operation::NewBody, .. }
+                if !bodies.is_empty() || !body_features.is_empty() =>
+            {
                 if body_features.is_empty() {
                     bodies.get(idx).map(|b| b.0.as_str()).filter(|s| *s != body).map(CopyMaterialSources::Single)
                 } else {

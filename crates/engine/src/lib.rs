@@ -5411,8 +5411,7 @@ impl Session {
         let limit = self.doc.marker.unwrap_or(self.doc.features.len()).min(self.doc.features.len());
         for (index, f) in self.doc.features.iter().enumerate() {
             let sources = cmd::copy_sources_of(self, Some(f.id), &f.kind);
-            let is_feature_move_copy =
-                matches!(&f.kind, solidcraft_doc::FeatureKind::Move { copy: true, body_features, .. } if !body_features.is_empty());
+            let is_feature_move_copy = matches!(&f.kind, solidcraft_doc::FeatureKind::Move { copy: true, operation: solidcraft_doc::Operation::NewBody, body_features, .. } if !body_features.is_empty());
             if sources.is_none() && !is_feature_move_copy {
                 continue;
             }

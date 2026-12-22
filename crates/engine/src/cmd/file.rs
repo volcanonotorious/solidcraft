@@ -4586,7 +4586,7 @@ fn rolled_back_feature_needs_body_names(f: &solidcraft_doc::Feature) -> bool {
             has_no_names || (f.pins_every_body_name() && f.pattern_names_in_order)
         }
         FeatureKind::Mirror { bodies, combine: false, .. } if !bodies.is_empty() => has_no_names,
-        FeatureKind::Move { bodies, copy: true, .. } if !bodies.is_empty() => has_no_names,
+        FeatureKind::Move { bodies, copy: true, operation: Operation::NewBody, .. } if !bodies.is_empty() => has_no_names,
         FeatureKind::Extrude { operation: Operation::NewBody, .. }
         | FeatureKind::Revolve { operation: Operation::NewBody, .. }
         | FeatureKind::Box { operation: Operation::NewBody, .. }

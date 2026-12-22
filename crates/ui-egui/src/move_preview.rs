@@ -258,8 +258,9 @@ impl MovePreview {
                     }
                     _ => return None,
                 };
-                // A matrix is the engine's to read (`move_matrix_params`).
-                if params.get("matrix").is_some() {
+                // A matrix is the engine's to read (`move_matrix_params`), and copies that join, cut
+                // or intersect change other bodies, which a moved layer can't show.
+                if params.get("matrix").is_some() || params.get("operation").is_some() {
                     return None;
                 }
                 let doc = &app.session.doc;

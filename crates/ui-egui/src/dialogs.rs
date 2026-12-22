@@ -622,6 +622,8 @@ crate::dialog_descriptor::dialog_descriptors! {
                 ry: String,
                 rz: String,
                 angle: String,
+                /// What the copies do with other bodies: an index into [`OPS`] (#24379).
+                operation: usize,
             },
             Hole {
                 diameter: String,
@@ -2744,7 +2746,7 @@ impl Dialog {
             // A move's main value follows its type: a distance for the ones that translate
             // (along the axis dragged or tabbed to last, X at first; #4776), the angle for
             // Rotate. Point to Point is two picks with nothing to type.
-            Kind::Move { mode, x, y, z, rx, ry, rz, angle } => match *mode {
+            Kind::Move { mode, x, y, z, rx, ry, rz, angle, .. } => match *mode {
                 crate::dialogs_move::ROTATE => ("Angle", ValueKind::Angle, angle),
                 crate::dialogs_move::POINT_TO_POINT => return None,
                 _ => match move_field {
@@ -8103,6 +8105,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     sync_reach(app, &mut d);
     auto_operation(app, &mut d);
+    crate::dialogs_move::settle_operation(&mut d);
     // Target Bodies as they stand for the operation before it is chosen, so the check below runs
     // the inputs OK sends: a box the window's first pass adds after it would change the check's
     // inputs on its next pass (a first frame run again, #32529), setting that check aside.
