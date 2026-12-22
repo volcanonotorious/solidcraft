@@ -4724,7 +4724,7 @@ mod tests {
             h.app.run("solid.hole", json!({"position":[x,20,20],"diameter":d,"depth":12})).unwrap();
         }
         let at = egui::pos2(300.0, 300.0);
-        let mut menu = |h: &mut crate::scenario::Harness, point: [f64; 3]| {
+        let menu = |h: &mut crate::scenario::Harness, point: [f64; 3]| {
             h.app.run("select.set", json!({"items":[{"type":"face","body":"A","point":point}]})).unwrap();
             open(&mut h.app, at, crate::tool_modifiers::Held::default());
             items(&h.app, &Target::Viewport).into_iter().filter(|i| i.id == "select.hole_faces").collect::<Vec<_>>()
@@ -4732,7 +4732,7 @@ mod tests {
         assert!(menu(&mut h, [1.0, 1.0, 20.0]).is_empty(), "the block's top is no hole's face");
         // The floor of the first hole: the hole is its wall and its floor.
         let rows = menu(&mut h, [10.0, 20.0, 8.0]);
-        assert_eq!(rows.iter().map(|i| i.label.as_ref()).collect::<Vec<_>>(), ["Select Hole Faces", "Select Holes of This Size"]);
+        assert_eq!(rows.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Select Hole Faces", "Select Holes of This Size"]);
         let faces = |h: &crate::scenario::Harness| h.app.session.selection.iter().filter(|s| matches!(s, Sel::Face { .. })).count();
         let says = |h: &crate::scenario::Harness, end: &str| h.app.status.as_ref().is_some_and(|(text, _, error)| text.ends_with(end) && !error);
         run_item(&mut h.app, &rows[0], at);
