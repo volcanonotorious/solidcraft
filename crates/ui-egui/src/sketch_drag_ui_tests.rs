@@ -830,5 +830,5 @@ fn a_held_lock_key_keeps_a_dragged_point_on_the_line_it_snapped_to() {
     key(&mut h, false);
     let st = crate::open_meshing::session_world(&h.app.session);
     let sk = &st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
-    assert!(sk.constraints.iter().any(|c| matches!(c.kind, ConstraintKind::PointOnCurve { .. })), "{:?}", sk.constraints);
+    assert!(sk.constraints.iter().any(|c| matches!(c.kind, solidcraft_engine::sketch::ConstraintKind::PointOnCurve { .. })), "{:?}", sk.constraints);
 }

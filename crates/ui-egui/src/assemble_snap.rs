@@ -21,6 +21,7 @@ use cad_geom::plane_geom::{FlatOutline, FlushTarget};
 use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::{Mat, apply_point, mat_inverse};
+use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::snap::{SnapKind, snap_points_from};
 use solidcraft_viewport::point_snap::{SnapPoint, snap_faces, snap_points};
 

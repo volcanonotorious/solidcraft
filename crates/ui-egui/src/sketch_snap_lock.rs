@@ -11,6 +11,7 @@ use std::cell::RefCell;
 
 use cad_values::Vec2;
 use egui::Pos2;
+use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::sketch::Sketch;
 
 use super::{CLOUD_SNAP, LINED, Lined, SNAP, SnapState, active_sketch, grid_coordinate, nearest_on_curve, running_tool};
