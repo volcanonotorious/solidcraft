@@ -231,6 +231,37 @@ fn canvases_move_with_their_component() {
     assert_eq!(back.canvases, s.doc.canvases);
 }
 
+/// #10659: a canvas moved to another plane from inside a moved component takes the plane, the face
+/// and the point where they are shown. From outside that component it is refused.
+#[test]
+fn a_canvas_of_a_moved_component_moves_to_a_plane_as_shown() {
+    let mut s = moved_part();
+    let part = s.active_component;
+    run(&mut s, "canvas.insert", json!({"path": crate::tests::image_file(&png_1x1()), "plane": "XZ", "name": "Pic", "width": 10}));
+    let centre = |s: &Session| {
+        let (vals, _) = s.doc.param_values();
+        let c = &s.doc.canvases[0];
+        assert_eq!(c.component, part);
+        s.doc.canvas_plane(&vals, c, &s.model.state()).unwrap().to_world(c.center)
+    };
+    for (params, expected) in [
+        (json!({"plane": {"face": [65, 10, 10]}}), Vec3::new(65.0, 10.0, 10.0)),
+        (json!({"plane": {"face": [65, 10, 10]}, "at": [62, 6, 10]}), Vec3::new(62.0, 6.0, 10.0)),
+        (json!({"plane": {"origin": [50, 0, 3], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "at": [70, 14, 0]}), Vec3::new(70.0, 14.0, 3.0)),
+        (json!({"plane": "XY"}), Vec3::new(70.0, 14.0, 0.0)),
+    ] {
+        let mut p = params.clone();
+        p["canvas"] = json!("Pic");
+        run(&mut s, "canvas.edit", p);
+        assert!(near(centre(&s), expected), "{params}: {:?} vs {expected:?}", centre(&s));
+    }
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let before = s.doc.canvases[0].clone();
+    let e = s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XZ"})).unwrap_err().to_string();
+    assert!(e.contains("activate that component first"), "{e}");
+    assert_eq!(s.doc.canvases[0], before);
+}
+
 /// #27739: `canvas.insert` and `canvas.decal` take a world face pick on an activated moved or
 /// repeated component just as `sketch.create` does, keeping the picked point (and `at`) in place.
 #[test]

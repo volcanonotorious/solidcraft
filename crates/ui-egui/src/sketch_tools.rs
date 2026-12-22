@@ -65,6 +65,7 @@ pub const MODIFIERS: &[ToolModifiers] = &[
     ToolModifiers { tool: "inspect.control_net", scopes: NONE, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "canvas.insert", scopes: NONE, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "canvas.decal", scopes: NONE, bindings: &[], audit: Audit::VerifiedNoOp },
+    ToolModifiers { tool: "canvas.edit", scopes: NONE, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "sketch.trim", scopes: NONE, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "sketch.extend", scopes: NONE, bindings: EXTEND_BINDINGS, audit: Audit::Implemented },
     ToolModifiers { tool: "sketch.break", scopes: NONE, bindings: &[], audit: Audit::VerifiedNoOp },
@@ -1619,7 +1620,7 @@ fn mode(id: &str) -> Option<Mode> {
     Some(match id {
         "sketch.project" | "sketch.intersect" | "sketch.include_3d" | "sketch.fit_curves_to_section" | "sketch.isoparametric_curve" => Mode::ModelRef,
         "sketch.repair_link" => Mode::ModelRef,
-        "inspect.curvature_comb" | "canvas.insert" | "canvas.decal" => Mode::ModelRef,
+        "inspect.curvature_comb" | "canvas.insert" | "canvas.decal" | "canvas.edit" => Mode::ModelRef,
         "inspect.minimum_radius" | "inspect.center_of_mass" | "inspect.isocurve" | "inspect.control_net" | "inspect.continuity" => Mode::ModelRef,
         "sketch.trim" | "sketch.extend" | "sketch.break" => Mode::CurveAt,
         "sketch.line.midpoint" => Mode::Points(2),
@@ -1683,6 +1684,12 @@ pub fn image_placement_finished(tool: &Tool) -> bool {
     matches!(tool.cmd, "canvas.insert" | "canvas.decal") && IMAGE.with(|image| image.borrow().is_none())
 }
 
+/// Whether tool `id` places an image with a click on a plane or face: Canvas, Decal, and Edit
+/// Canvas while it takes the image's new plane. The view then says what to click.
+pub(crate) fn places_image(id: &str) -> bool {
+    matches!(id, "canvas.insert" | "canvas.decal" | "canvas.edit")
+}
+
 pub fn hint(id: &str) -> Option<String> {
     if solidcraft_engine::cmd::construction_line_mode(id).is_some() {
         return Some(crate::sketch_construction::hint(id));
@@ -1703,6 +1710,7 @@ pub fn hint(id: &str) -> Option<String> {
             "inspect.continuity" => "Continuity: click an edge for its numbers (the button again turns the colours off)",
             "canvas.insert" => tr!("canvas.place_hint"),
             "canvas.decal" => tr!("canvas.decal_place_hint"),
+            "canvas.edit" => tr!("canvas.move_hint"),
             "sketch.trim" => tr!("sketch.hint.trim"),
             "sketch.extend" => tr!("sketch.hint.extend"),
             "sketch.break" => tr!("sketch.hint.break"),
@@ -2019,6 +2027,40 @@ pub fn periodic_start_snap(app: &SolveApp, tool: &Tool, proj: &Proj, pos: Pos2) 
     (screen.distance(pos) <= 8.0).then_some(first)
 }
 
+/// What a click at `pos` puts an image on, as a canvas command's `plane`, and the point clicked:
+/// the nearest face or plane of `hits` (a face only, for a `decal`).
+fn image_target(app: &SolveApp, proj: &Proj, pos: Pos2, hits: &[Hit], decal: bool) -> Option<(Value, Vec3)> {
+    // A plane the view shows edge-on can't show the image: at the origin its square is
+    // under the cursor too, and the image went onto it out of sight (#4717).
+    let (_, ray) = proj.ray(pos);
+    // The picked plane by its id when it carries one (#28984), else by name.
+    let seen = |name: &str, feature: Option<u64>| {
+        crate::dialogs::plane_of_pick(&app.session, name, feature)
+            .is_some_and(|pl| !cad_geom::axis_geom::is_square_to(pl.normal(), ray, 0.2 * ray.len()))
+    };
+    let target = hits.iter().find_map(|h| match h {
+        // The picked body and face, as Create Sketch sends them: a point alone makes the
+        // engine search every face of every body, which gives up on a large design.
+        Hit::Face { body, index, point } => {
+            let face = solidcraft_engine::Sel::Face { body: body.clone(), index: *index, point: *point };
+            Some((crate::sketch_attachment_ui::face_plane(app, &face).unwrap_or_else(|| json!({"face": [point.x, point.y, point.z]})), *point))
+        }
+        Hit::Plane { name, point, feature } if !decal && seen(name, *feature) => {
+            Some((json!(solidcraft_engine::Sel::pick_key(name, *feature)), *point))
+        }
+        _ => None,
+    });
+    // Empty space while sketching: the sketch plane.
+    target.or_else(|| {
+        let st = crate::open_meshing::session_world(&app.session);
+        let ss = st.sketch(app.session.active_sketch?)?;
+        let (o, d) = proj.ray(pos);
+        let w = ss.plane.intersect_ray(o, d)?;
+        let pl = &ss.plane;
+        Some((json!({"origin": [pl.origin.x, pl.origin.y, pl.origin.z], "x_dir": [pl.x.x, pl.x.y, pl.x.z], "y_dir": [pl.y.x, pl.y.y, pl.y.z]}), w))
+    })
+}
+
 /// A viewport click while a sketch tool is running: picks under `pos` and dispatches on the
 /// tool's mode. Sketch Project goes through `project_click`.
 pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
@@ -2077,44 +2119,16 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
                 analysis(app, cmd, p);
             }
         }
+        Mode::ModelRef if cmd == "canvas.edit" => {
+            // The image of the open Edit Canvas card goes to the plane or face clicked. A refused
+            // one (the status line says why) leaves the tool for another click.
+            let Some((plane, _)) = image_target(app, proj, pos, &hits, false) else { return };
+            tool.finished = crate::browser_canvas::move_to_plane(app, plane);
+        }
         Mode::ModelRef if matches!(cmd, "canvas.insert" | "canvas.decal") => {
             let Some(path) = IMAGE.with(|i| i.borrow().clone()) else { return };
             let decal = cmd == "canvas.decal";
-            // A plane the view shows edge-on can't show the image: at the origin its square is
-            // under the cursor too, and the image went onto it out of sight (#4717).
-            let (_, ray) = proj.ray(pos);
-            // The picked plane by its id when it carries one (#28984), else by name.
-            let seen = |name: &str, feature: Option<u64>| {
-                crate::dialogs::plane_of_pick(&app.session, name, feature).is_some_and(|pl| pl.normal().dot(ray).abs() > 0.2 * ray.len())
-            };
-            let target = hits.iter().find_map(|h| match h {
-                // The picked body and face, as Create Sketch sends them: a point alone makes the
-                // engine search every face of every body, which gives up on a large design.
-                Hit::Face { body, index, point } => {
-                    let face = solidcraft_engine::Sel::Face { body: body.clone(), index: *index, point: *point };
-                    Some((
-                        crate::sketch_attachment_ui::face_plane(app, &face).unwrap_or_else(|| json!({"face": [point.x, point.y, point.z]})),
-                        *point,
-                    ))
-                }
-                Hit::Plane { name, point, feature } if !decal && seen(name, *feature) => {
-                    Some((json!(solidcraft_engine::Sel::pick_key(name, *feature)), *point))
-                }
-                _ => None,
-            });
-            // Empty space while sketching: the sketch plane.
-            let target = target.or_else(|| {
-                let st = crate::open_meshing::session_world(&app.session);
-                let ss = st.sketch(app.session.active_sketch?)?;
-                let (o, d) = proj.ray(pos);
-                let w = ss.plane.intersect_ray(o, d)?;
-                let pl = &ss.plane;
-                Some((
-                    json!({"origin": [pl.origin.x, pl.origin.y, pl.origin.z], "x_dir": [pl.x.x, pl.x.y, pl.x.z], "y_dir": [pl.y.x, pl.y.y, pl.y.z]}),
-                    w,
-                ))
-            });
-            let Some((plane, at)) = target else { return };
+            let Some((plane, at)) = image_target(app, proj, pos, &hits, decal) else { return };
             // On the plane of the sketch being edited, the image follows a construction rectangle
             // drawn around it in that sketch (#18405), when the tool's option in the Sketch Palette
             // asks for it (`sketch_palette`, "Frame the image in the sketch"). The engine

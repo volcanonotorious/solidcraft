@@ -5303,11 +5303,13 @@ impl SolveApp {
     }
 
     /// Is a dialog waiting for a plane: Create Sketch, or a dialog whose active input takes origin
-    /// planes (Mirror's plane, Offset Plane, Midplane, the construct tools)? The origin planes are
-    /// shown for it, so they can be picked in the view rather than only in the browser (#2581).
+    /// planes (Mirror's plane, Offset Plane, Midplane, the construct tools), or Edit Canvas for its
+    /// image's new plane? The origin planes are shown for it, so they can be picked in the view
+    /// rather than only in the browser (#2581).
     pub fn picking_plane(&self) -> bool {
         self.picking_sketch_plane()
             || self.tree.redefine.is_some()
+            || browser_canvas::picking_plane(self)
             || self.dialog.as_ref().is_some_and(|d| d.inputs.get(d.active).is_some_and(|i| i.accept & selection::PLANES != 0))
     }
 

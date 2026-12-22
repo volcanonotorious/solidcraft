@@ -4978,6 +4978,7 @@ pub fn canvas_items(app: &SolveApp, id: ObjectId) -> Vec<Item> {
         .filter(|c| c.anchor.is_some())
         .map(|c| crate::browser_canvas::lost_frame(&app.session.doc, c).unwrap_or_else(|| tr!("browser.canvas_anchored").to_string()));
     let placed = why.clone().or(follows);
+    let fixed = placed.clone().or_else(|| canvas.and_then(|c| crate::browser_canvas::plane_refused(app, c)));
     // Delete takes every canvas picked when this one is among them; a locked one stays.
     let picked = &app.tree.picked_canvases;
     let mut doomed = vec![id];
@@ -4991,6 +4992,7 @@ pub fn canvas_items(app: &SolveApp, id: ObjectId) -> Vec<Item> {
     let set: Vec<ObjectId> = set.iter().map(|c| c.id).collect();
     vec![
         Item::action("ui.editCanvas", "Edit Canvas", "canvas").with(json!({ "canvas": id })).off_because(why.clone()),
+        Item::action("ui.canvasPlane", tr!("browser.canvas_change_plane"), "plane").with(json!({ "canvas": id })).off_because(fixed),
         Item::action("ui.calibrateCanvas", "Calibrate", "measure").with(json!({ "canvas": id })).off_because(placed.clone()),
         Item::action("ui.straightenCanvas", "Straighten", "canvas").with(json!({ "canvas": id })).off_because(placed.clone()),
         Item::action("canvas.frame_sketch", "Frame Sketch", "canvas").with(json!({ "canvas": id })).off_because(placed),

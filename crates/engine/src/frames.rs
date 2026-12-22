@@ -306,7 +306,7 @@ fn table(id: &str) -> &'static [(&'static str, K)] {
         "mesh.section_stack" => &[("plane", HerePlane)],
         // Exact face capture reads world picks in `sketch_face::capture_with` (#27739).
         "canvas.decal" => &[("at", Make)],
-        "canvas.insert" => &[("plane", HerePlane), ("at", Make)],
+        "canvas.insert" | "canvas.edit" => &[("plane", HerePlane), ("at", Make)],
         "sketch.project" | "sketch.intersect" | "sketch.include_3d" | "sketch.repair_link" => &[("refs", Here), ("ref", Here)],
         "sketch.project_to_surface" | "sketch.isoparametric_curve" => &[("face", Here), ("direction", HereDir)],
         // A helix's face and its start and end points (`{point}`; an `{angle}` stays as it is).
@@ -1876,6 +1876,10 @@ fn to_local_unchecked(s: &Session, id: &str, params: &Value) -> crate::Result<Op
         out["params"] = transform_face_local(s, inner, Some(s.model.state_before(feature.id)))?;
         return Ok(Some(out));
     }
+    // Edit Canvas has a world pick only with a new plane: dragging the image needs no bodies placed.
+    if id == "canvas.edit" && params.get("plane").is_none() {
+        return Ok(None);
+    }
     // A command with no world picks has nothing to map, and may not need the bodies placed.
     let picks = !table(id).is_empty() || matches!(id, "library.apply" | "timeline.redefine" | "sketch.redefine");
     // Edit Feature of a revolve or coil restores its saved axis (and the origin's expressions) even
@@ -2476,7 +2480,7 @@ fn map_local_with_input(
         for (k, kind) in keys {
             let Some(v) = obj.get(*k) else { continue };
             // Exact face capture retains world coordinates and occurrence identity (#27739).
-            if id == "canvas.insert" && *k == "plane" && v.get("face").is_some() {
+            if matches!(id, "canvas.insert" | "canvas.edit") && *k == "plane" && v.get("face").is_some() {
                 continue;
             }
             // A saved reference to scale about (an object with `type`, as Edit Feature gives it

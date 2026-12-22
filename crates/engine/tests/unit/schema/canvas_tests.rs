@@ -31,7 +31,7 @@ fn schemas_and_the_key_check_agree() {
     );
     assert_keys(
         input_schema_for::<CanvasEditParams>(),
-        &["anchor", "angle", "canvas", "center", "flip", "height", "locked", "name", "opacity", "visible", "width"],
+        &["anchor", "angle", "at", "canvas", "center", "flip", "height", "locked", "name", "offset", "opacity", "plane", "visible", "width"],
     );
     assert_keys(input_schema_for::<CanvasFrameSketchParams>(), &["canvas", "name"]);
     assert_keys(input_schema_for::<CanvasCalibrateParams>(), &["a", "b", "canvas", "distance"]);
@@ -97,6 +97,11 @@ fn strict_keeps_todays_errors_with_a_canvas() {
             ("canvas.edit", json!({"canvas": "Canvas1", "width": -1})),
             ("canvas.edit", json!({"canvas": c, "height": 0})),
             ("canvas.edit", json!({"canvas": "Canvas1", "height": -1})),
+            ("canvas.edit", json!({"canvas": c, "plane": null})),
+            ("canvas.edit", json!({"canvas": c, "plane": true})),
+            ("canvas.edit", json!({"canvas": c, "plane": {"face": [1, 2]}})),
+            ("canvas.edit", json!({"canvas": c, "offset": 5})),
+            ("canvas.edit", json!({"canvas": c, "at": [1, 2, 3]})),
             ("canvas.calibrate", json!({"canvas": c, "b": [1, 0], "distance": 5})),
             ("canvas.calibrate", json!({"canvas": c, "a": [0, 0], "b": [1], "distance": 5})),
             ("canvas.calibrate", json!({"canvas": c, "a": null, "b": [1, 0], "distance": 5})),
@@ -110,7 +115,7 @@ fn strict_keeps_todays_errors_with_a_canvas() {
             ("canvas.straighten", json!({"canvas": c, "a": [0, 0], "b": [1, 0], "angle": 1e12})),
         ]
     };
-    for index in 0..15 {
+    for index in 0..20 {
         let error = |level: ParamCheck| {
             let mut s = crate::schema::tests::session_at(level);
             let c = s.execute("canvas.insert", &json!({"path": png()})).unwrap()["canvas"].as_u64().unwrap();
@@ -192,6 +197,13 @@ fn the_schemas_take_what_the_handlers_read() {
             (json!({"canvas": 2, "height": 50}), true),
             (json!({"canvas": 2, "height": null}), true),
             (json!({"canvas": 2, "height": 0}), false),
+            (json!({"canvas": 2, "plane": "XZ", "offset": "w / 2"}), true),
+            (json!({"canvas": 2, "plane": {"face": [1, 2, 3], "body": "Box1", "index": 4}, "at": [1, 2, 3]}), true),
+            (json!({"canvas": 2, "plane": null}), false),
+            (json!({"canvas": 2, "plane": {"normal": [0, 0, 1]}}), false),
+            (json!({"canvas": 2, "offset": 5}), false),
+            (json!({"canvas": 2, "at": [1, 2, 3]}), false),
+            (json!({"canvas": 2, "offset": null, "at": null}), true),
             (json!({"visible": false}), false),
         ],
     );
@@ -268,6 +280,9 @@ fn replies_match_the_output_schema() {
     for p in [
         json!({"canvas": first, "center": [5, 5], "width": 60, "angle": 10, "opacity": 0.9, "flip": false, "visible": false, "name": "Renamed"}),
         json!({"canvas": "Renamed", "visible": true}),
+        json!({"canvas": "Renamed", "plane": "XZ", "offset": 3}),
+        json!({"canvas": "Renamed", "plane": {"face": [15, 15, 10]}, "at": [5, 5, 10]}),
+        json!({"canvas": "Renamed", "plane": "XY", "center": [5, 5]}),
         json!({"canvas": "Renamed"}),
     ] {
         let r = run(&mut s, "canvas.edit", p);

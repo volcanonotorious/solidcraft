@@ -140,7 +140,7 @@ impl Notices {
                 n.dismiss();
             });
         }
-        if let Some(tool) = app.tool.as_ref().filter(|tool| matches!(tool.cmd, "canvas.insert" | "canvas.decal")) {
+        if let Some(tool) = app.tool.as_ref().filter(|tool| crate::sketch_tools::places_image(tool.cmd)) {
             add(&format!("placement:{}:{}", app.session.uid, tool.cmd), Text::User(crate::tools::hint(tool.cmd)), Persistent, &Notice::dismiss);
         }
         if let Some((text, at, error)) = &app.status

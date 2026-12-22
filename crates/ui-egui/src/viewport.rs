@@ -14661,7 +14661,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     if app.computing_shown_since().is_none() {
         app.notice_frame.dismissed_computing = None;
     }
-    let placement_hint = app.tool.as_ref().is_some_and(|tool| matches!(tool.cmd, "canvas.insert" | "canvas.decal"));
+    let placement_hint = app.tool.as_ref().is_some_and(|tool| crate::sketch_tools::places_image(tool.cmd));
     if !placement_hint {
         app.notice_frame.dismissed_placement = None;
     }
@@ -14697,6 +14697,11 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     }
     obstacles.extend(readout);
     obstacles.extend(app.operations.rect);
+    // The Edit Canvas card asks for clicks in the view and answers here: its messages stand beside
+    // it, not behind it.
+    if app.tree.canvas_panel.is_some() {
+        obstacles.extend(app.viewport.host_windows.iter().flatten().copied());
+    }
     let view = window_message_rect(app, viewport);
     let mut free = crate::viewport_layout::free_rect(view, &obstacles).shrink(t.space_8);
     let mut fallback = None;

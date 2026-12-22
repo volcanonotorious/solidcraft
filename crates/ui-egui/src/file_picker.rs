@@ -1029,6 +1029,21 @@ mod tests {
         }
     }
 
+    /// Taking a canvas's new plane says what to click, like placing one does (#10659).
+    #[test]
+    fn image_placement_hint_shows_while_a_canvas_takes_a_new_plane() {
+        let (mut h, _) = image_placement("canvas.insert");
+        h.step(&json!({"click":{"world":[4, 3, 0]}})).unwrap();
+        let hint = "Click a plane or face to move the canvas there";
+        h.frames(2);
+        assert!(h.app.tree.canvas_panel.is_some(), "placing it opens its card");
+        assert!(!placement_hint_painted(&mut h, hint));
+        crate::browser_canvas::pick_plane(&mut h.app);
+        assert!(placement_hint_painted(&mut h, hint));
+        h.step(&json!({"key":"Escape"})).unwrap();
+        assert!(!placement_hint_painted(&mut h, hint));
+    }
+
     #[test]
     fn a_many_picker_returns_every_chosen_file() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());

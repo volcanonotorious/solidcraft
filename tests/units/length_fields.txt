@@ -17,7 +17,11 @@ canvas.decal .center Point2
 canvas.decal .face<DecalFace> Point3
 canvas.decal .face<DecalFace>.face Point3
 canvas.decal .offset LengthExpr
+canvas.edit .at Point3
 canvas.edit .center Point2
+canvas.edit .offset LengthExpr
+canvas.edit .plane<CanvasPlane>.face Point3
+canvas.edit .plane<CanvasPlane>.origin Point3
 canvas.insert .at Point3
 canvas.insert .center Point2
 canvas.insert .offset LengthExpr
