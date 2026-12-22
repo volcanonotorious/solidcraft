@@ -1,5 +1,5 @@
 //! In Assemble mode (#28099) a left-button drag on a free part repositions it (#2804); outside the
-//! mode parts don't move loosely.
+//! mode parts move loosely only with the "Drag parts outside Assemble mode" preference (#30826).
 use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
@@ -182,6 +182,91 @@ fn outside_assemble_mode_a_drag_on_a_free_part_moves_nothing() {
     release(&mut h, b);
     assert!(origin(&h, &[free]).dist(Vec3::ZERO) < 1e-9, "{:?}", origin(&h, &[free]));
     assert_eq!(h.app.session.undo.len(), undo);
+}
+
+/// With "Drag parts outside Assemble mode" on (#30826), a left drag moves a free part with no mode
+/// open, as before 0.60: one undo step, no Capture Position marker, and Escape puts it back. A
+/// grounded part stays, and a drag from empty space or with a key held draws a selection box.
+#[test]
+fn with_the_preference_a_free_part_drags_outside_assemble_mode() {
+    let (mut h, base, free) = two_parts();
+    run(&mut h, "assemble.finish", json!({}));
+    h.app.preferences.drag_parts_outside_assemble = true;
+    let (undo, features) = (h.app.session.undo.len(), h.app.session.doc.features.len());
+    let (a, b) = (screen(&mut h, Vec3::new(25.0, 5.0, 10.0)), screen(&mut h, Vec3::new(25.0, 35.0, 10.0)));
+    press_and_move(&mut h, a, b, Default::default());
+    assert!(h.app.viewport.occurrence_drag.is_some() && h.app.viewport.boxsel.is_none(), "a part drag, no selection box");
+    release(&mut h, b);
+    assert!(origin(&h, &[free]).dist(Vec3::new(0.0, 30.0, 0.0)) < 0.5, "{:?}", origin(&h, &[free]));
+    assert!(!h.app.session.assembling(), "the drag enters no mode");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    assert_eq!(h.app.session.doc.features.len(), features, "no Capture Position marker");
+    run(&mut h, "edit.undo", json!({}));
+    assert!(origin(&h, &[free]).dist(Vec3::ZERO) < 1e-9, "{:?}", origin(&h, &[free]));
+
+    press_and_move(&mut h, a, b, Default::default());
+    assert!(origin(&h, &[free]).dist(Vec3::ZERO) > 1.0, "the part follows the pointer");
+    for pressed in [true, false] {
+        h.app.synthetic.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+    }
+    play(&mut h);
+    release(&mut h, b);
+    assert!(origin(&h, &[free]).dist(Vec3::ZERO) < 1e-9, "Escape puts it back");
+    assert_eq!(h.app.session.undo.len(), undo);
+
+    let (grounded, empty) = (Vec3::new(3.0, -3.0, 10.0), Vec3::new(-40.0, 40.0, 0.0));
+    let on_part = Vec3::new(25.0, 5.0, 10.0);
+    for (at, modifiers) in [
+        (grounded, egui::Modifiers::NONE),
+        (empty, egui::Modifiers::NONE),
+        (on_part, egui::Modifiers::SHIFT),
+        (on_part, egui::Modifiers::CTRL),
+        (on_part, egui::Modifiers::ALT),
+    ] {
+        let a = screen(&mut h, at);
+        let b = a + egui::vec2(60.0, 0.0);
+        press_and_move(&mut h, a, b, modifiers);
+        assert!(h.app.viewport.occurrence_drag.is_none() && h.app.viewport.boxsel.is_some(), "{at:?} {modifiers:?}: a selection box");
+        release(&mut h, b);
+        assert!(origin(&h, &[base]).dist(Vec3::ZERO) < 1e-9 && origin(&h, &[free]).dist(Vec3::ZERO) < 1e-9, "{at:?} {modifiers:?}");
+    }
+    assert_eq!(h.app.session.undo.len(), undo);
+}
+
+/// The preference follows the Drag choice outside the mode as in it: a part in a free subassembly
+/// takes the subassembly along on Whole assembly, moves inside it on Subassembly, and stays on
+/// Nothing. With Annotate mode open it moves nothing, so a drag can't end that mode.
+#[test]
+fn with_the_preference_a_drag_outside_assemble_mode_follows_the_drag_choice() {
+    let (mut h, _, free) = two_parts();
+    let asm = h.app.session.doc.occurrences.iter().find(|o| o.id == free).map_or(0, |o| o.component);
+    run(&mut h, "component.activate", json!({"component": asm}));
+    let leaf = run(&mut h, "component.create", json!({"name": "Leaf"}))["occurrence"].as_u64().expect("occurrence");
+    run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": 4, "corner": [40, 0, 0]}));
+    run(&mut h, "component.activate", json!({"component": "root"}));
+    run(&mut h, "assemble.finish", json!({}));
+    h.app.preferences.drag_parts_outside_assemble = true;
+    h.frames(2);
+    let (a, b) = (screen(&mut h, Vec3::new(42.0, 2.0, 4.0)), screen(&mut h, Vec3::new(42.0, 22.0, 4.0)));
+    let moved = Vec3::new(0.0, 20.0, 0.0);
+    for (scope, assembly_at, leaf_at) in [("assembly", moved, moved), ("subassembly", Vec3::ZERO, moved), ("none", Vec3::ZERO, Vec3::ZERO)] {
+        run(&mut h, "assembly.drag_scope", json!({ "scope": scope }));
+        let undo = h.app.session.undo.len();
+        press_and_move(&mut h, a, b, Default::default());
+        release(&mut h, b);
+        assert!(origin(&h, &[free]).dist(assembly_at) < 0.5, "{scope}: the subassembly: {:?}", origin(&h, &[free]));
+        assert!(origin(&h, &[free, leaf]).dist(leaf_at) < 0.5, "{scope}: the part: {:?}", origin(&h, &[free, leaf]));
+        if h.app.session.undo.len() > undo {
+            run(&mut h, "edit.undo", json!({}));
+        }
+    }
+    run(&mut h, "assembly.drag_scope", json!({"scope": "assembly"}));
+    run(&mut h, "annotation.begin", json!({}));
+    press_and_move(&mut h, a, b, Default::default());
+    assert!(h.app.viewport.occurrence_drag.is_none(), "no part drag in Annotate mode");
+    release(&mut h, b);
+    assert!(origin(&h, &[free]).dist(Vec3::ZERO) < 1e-9, "{:?}", origin(&h, &[free]));
+    assert!(h.app.session.annotating(), "Annotate mode stays open");
 }
 
 /// A drag from empty space, with Alt held there, or with Shift or Ctrl held on a free part, draws

@@ -142,6 +142,8 @@ fn mouse(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
         crate::scenario::publish_target("prefs:nav_drag_keeps_mode", keeps.rect);
         let rotate = setting::prefer_option_drag_rotation(app, ui).backing_on_hover_text(tr!(app, "nav.prefer_option_drag_rotation.help"));
         crate::scenario::publish_target("prefs:prefer_option_drag_rotation", rotate.rect);
+        let parts = setting::drag_parts_outside_assemble(app, ui);
+        crate::scenario::publish_target("prefs:drag_parts_outside_assemble", parts.rect);
         if super::platform::shown(app, super::platform::Needs::CursorWarp) {
             let wrap = setting::orbit_cursor_wrap(app, ui).backing_on_hover_text(tr!("nav.orbit_cursor_wrap.help"));
             crate::scenario::publish_target("prefs:orbit_cursor_wrap", wrap.rect);

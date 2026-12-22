@@ -4,6 +4,11 @@
 //! pointer in the plane through it that faces the view. Each frame runs `occurrence.drag`; the
 //! whole drag is one undo step, and Escape puts everything back as it was.
 //!
+//! Outside Assemble mode a free part stays put and the drag draws a selection box, unless
+//! `Prefs::drag_parts_outside_assemble` is on (#30826, [`loose_outside_assemble`]): the drag then
+//! moves the part as it does in the mode, without the mode's snapping, see-through part or
+//! Capture Position marker.
+//!
 //! In Assemble mode the part that moves does not depend on the active component: it is the
 //! outermost placement on the grabbed body's path from the design root that is not grounded
 //! ([`assemble_placement_of`]). A press on a part that can't move (grounded all the way down, or
@@ -46,7 +51,7 @@ pub struct Drag {
     /// The faces the part came flush with in the last frame, lit while the drag lasts.
     pub(crate) flush: Option<crate::assemble_snap::Flush>,
     /// The bodies that move with the drag, drawn see-through while it lasts so the faces behind
-    /// them show (`viewport::assemble_ghosted`).
+    /// them show (`viewport::assemble_ghosted`). None outside Assemble mode.
     pub(crate) ghost: Arc<Vec<String>>,
 }
 
@@ -120,6 +125,26 @@ pub(crate) fn placement_of(app: &SolveApp, body: &str) -> Option<Vec<u64>> {
     path.get(..active.len() + 1).map(<[u64]>::to_vec)
 }
 
+/// Whether a drag moves a free part though Assemble mode is not open: the preference is on, no
+/// other mode is open (a move would end Annotate) and the view is not Render's.
+fn loose_outside_assemble(app: &SolveApp) -> bool {
+    app.preferences.drag_parts_outside_assemble && solidcraft_engine::cmd::mode::open(&app.session).is_none() && !crate::render_workspace::active(app)
+}
+
+/// The placement a drag on `body` moves outside Assemble mode, with the placements that move with
+/// it, under the window's Drag choice: [`placement_of`]'s on Whole assembly, the part's own on
+/// Subassembly and Local joint (as [`scoped_placement_of`] has it in the mode). None when it is
+/// held in place or is outside the active component.
+fn loose_placement_of(app: &SolveApp, body: &str) -> Option<(Vec<u64>, Vec<Vec<u64>>)> {
+    let s = &app.session;
+    let mut path = placement_of(app, body)?;
+    if crate::drag_scope::reach_scope(app) != solidcraft_engine::doc::joints::ReachScope::Chain {
+        path = s.doc.body_frames(&s.model.state()).into_iter().find(|f| f.0 == body)?.2;
+    }
+    let group = s.drag_group(&path).ok()?;
+    Some((path, group))
+}
+
 /// The face a drag that starts at `p` grabs, and the point on it: the nearest face under the
 /// pointer, past the parts' own edges and vertices (not past sketches or construction geometry in
 /// front of it). When the selection holds a part under the pointer, its nearest face instead,
@@ -171,25 +196,28 @@ pub(crate) fn ghosted(app: &SolveApp) -> Option<&[String]> {
 }
 
 /// Begin a drag on the part under `p` when nothing holds it in place. True when the press is on
-/// such a part. Parts move loosely only in Assemble mode (#28099): outside it the press starts no
-/// drag, and the part stays where it is (Move, Align and Joints still place it).
+/// such a part. Parts move loosely only in Assemble mode (#28099), or anywhere with
+/// `Prefs::drag_parts_outside_assemble` on (#30826): otherwise the press starts no drag, and the
+/// part stays where it is (Move, Align and Joints still place it).
 pub fn start(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
     // Drag set to Nothing (the Navigation Bar): no part moves, the drag draws a selection box.
     if !crate::drag_scope::moves_parts(app) {
         return false;
     }
     let Some((body, face, at)) = grabbed(app, proj, p) else { return false };
-    if !app.session.assembling() {
+    let assembling = app.session.assembling();
+    if !assembling && !loose_outside_assemble(app) {
         return placement_of(app, &body).is_some_and(|path| app.session.drag_group(&path).is_ok());
     }
     // A part that can't move is left to `joint_drag` (held by joints) and then to `refuse`.
-    let Ok((path, group)) = scoped_placement_of(app, &body) else { return false };
+    let placement = if assembling { scoped_placement_of(app, &body).ok() } else { loose_placement_of(app, &body) };
+    let Some((path, group)) = placement else { return false };
     let Some(local) = app.session.occurrence_placement(&path).ok().and_then(|x| mat_inverse(&x.world)).map(|inv| apply_point(&inv, at)) else {
         return false;
     };
     // In Assemble mode the grabbed face's points snap to the other parts' (`assemble_snap`).
-    let snap = Some(Arc::new(crate::assemble_snap::gather(app, &path, &group, &body, face, at)));
-    let ghost = Arc::new(moving_bodies(app, &path, &group));
+    let snap = assembling.then(|| Arc::new(crate::assemble_snap::gather(app, &path, &group, &body, face, at)));
+    let ghost = Arc::new(if assembling { moving_bodies(app, &path, &group) } else { Vec::new() });
     let checkpoint = app.session.execute("edit.checkpoint", &json!({})).ok().and_then(|r| r["checkpoint"].as_u64());
     app.viewport.occurrence_drag =
         Some(Drag { path, local, origin: at, normal: proj.ray(p).1, checkpoint, step: None, snap, snapped: None, flush: None, ghost });
