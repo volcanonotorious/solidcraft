@@ -154,3 +154,98 @@ fn deleting_a_component_takes_its_notes_and_annotation_planes() {
     assert_eq!(run(&mut s, "note.list", json!({}))["notes"].as_array().unwrap().len(), 4, "one step, which Undo brings back");
     assert_eq!(run(&mut s, "annotation.plane.list", json!({}))["planes"].as_array().unwrap().len(), 2);
 }
+
+/// A 40 x 30 rectangle being sketched on XY, extruded by 10 when `extruded`.
+fn sketched(extruded: bool) -> (Session, u64) {
+    let mut s = crate::session();
+    let id = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Layout"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]}));
+    if extruded {
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "Layout", "distance": 10}));
+        run(&mut s, "sketch.edit", json!({"sketch": "Layout"}));
+    }
+    (s, id)
+}
+
+/// Notes in a sketch (#8092): added, edited, moved, listed and deleted by command, each one undo
+/// step, in the sketch being edited or in a finished one named by the call.
+#[test]
+fn sketch_notes_are_written_moved_listed_and_deleted_one_undo_step_each() {
+    let (mut s, _) = sketched(false);
+    let note = run(&mut s, "sketch.note.add", json!({"at": [5, 6], "text": "Hose barb\nsee the data sheet"}))["note"].clone();
+    let listed = |s: &mut Session| run(s, "sketch.note.list", json!({"sketch": "Layout"}))["notes"].clone();
+    assert_eq!(listed(&mut s), json!([{"id": note, "at": [5.0, 6.0], "text": "Hose barb\nsee the data sheet"}]));
+
+    run(&mut s, "sketch.note.update", json!({"note": note, "at": [7, 8]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.note.update", json!({"sketch": "Layout", "note": note, "text": "9.5 mm"}));
+    assert_eq!(listed(&mut s), json!([{"id": note, "at": [7.0, 8.0], "text": "9.5 mm"}]));
+    assert_eq!(run(&mut s, "sketch.note.delete", json!({"sketch": "Layout", "note": note})), json!({"deleted": note}));
+    assert_eq!(listed(&mut s), json!([]));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(listed(&mut s)[0]["text"], "9.5 mm");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(listed(&mut s)[0]["text"], "Hose barb\nsee the data sheet");
+
+    let saved = serde_json::to_string(&*s.doc).unwrap();
+    let mut reopened = crate::session_new(serde_json::from_str(&saved).unwrap());
+    assert_eq!(listed(&mut reopened), listed(&mut s));
+}
+
+/// The geometry ignores sketch notes: the sketch, its profile and the body extruded from it stay
+/// exactly as they were, and nothing is built again.
+#[test]
+fn sketch_notes_change_no_geometry_and_build_nothing() {
+    let (mut s, id) = sketched(true);
+    let shape = |s: &Session| {
+        let state = s.model.state();
+        let sk = &state.sketch(id).unwrap().sketch;
+        (sk.points.clone(), sk.curves.len(), sk.constraints.len(), state.bodies[0].body.clone())
+    };
+    let before = shape(&s);
+    let dof = run(&mut s, "sketch.solve", json!({}))["dof"].clone();
+    let note = run(&mut s, "sketch.note.add", json!({"at": [20, 15], "text": "In the middle of the profile"}))["note"].clone();
+    run(&mut s, "sketch.note.update", json!({"note": note, "at": [500, 500]}));
+    let after = shape(&s);
+    assert_eq!((&after.0, after.1, after.2), (&before.0, before.1, before.2));
+    assert!(after.3.same(&before.3), "the extruded body is the one that was there");
+    assert_eq!(run(&mut s, "sketch.solve", json!({}))["dof"], dof);
+    // The sketch still changes with its note in it, and undoing the note keeps the geometry.
+    run(&mut s, "sketch.circle.center", json!({"center": [20, 15], "radius": 3}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!(s.doc.sketch(id).unwrap().notes.len(), 1);
+}
+
+/// What a note can't be is refused in words, and changes nothing.
+#[test]
+fn sketch_note_commands_refuse_what_no_note_can_be() {
+    let (mut s, _) = sketched(false);
+    let note = run(&mut s, "sketch.note.add", json!({"at": [5, 6], "text": "kept"}))["note"].clone();
+    let before = s.doc.to_json();
+    for (id, params) in [
+        ("sketch.note.add", json!({"text": "nowhere"})),
+        ("sketch.note.add", json!({"at": [0, 0]})),
+        ("sketch.note.add", json!({"at": [0, 0], "text": "  "})),
+        ("sketch.note.add", json!({"at": [1e300, 0], "text": "far away"})),
+        ("sketch.note.update", json!({"note": note})),
+        ("sketch.note.update", json!({"note": note, "text": ""})),
+        ("sketch.note.update", json!({"note": "note99", "text": "none"})),
+        ("sketch.note.delete", json!({"note": "note99"})),
+        ("sketch.note.delete", json!({"sketch": "No such sketch", "note": note})),
+    ] {
+        assert!(s.execute(id, &params).is_err(), "{id} {params}");
+        assert_eq!(s.doc.to_json(), before, "{id} {params}");
+    }
+}
+
+/// `show_notes` hides a sketch's notes and shows them again; they stay in the sketch.
+#[test]
+fn a_sketchs_notes_hide_and_show_with_its_options() {
+    let (mut s, id) = sketched(false);
+    run(&mut s, "sketch.note.add", json!({"at": [5, 6], "text": "kept"}));
+    assert_eq!(run(&mut s, "sketch.options", json!({}))["show_notes"], json!(true));
+    assert_eq!(run(&mut s, "sketch.options", json!({"show_notes": false}))["show_notes"], json!(false));
+    assert!(s.doc.sketch(id).unwrap().view.hide_notes);
+    assert_eq!(s.doc.sketch(id).unwrap().notes.len(), 1);
+}

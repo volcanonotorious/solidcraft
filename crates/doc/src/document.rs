@@ -9193,21 +9193,25 @@ impl Document {
         self.same_apart_from(previous, &[DesignPart::Appearances])
     }
 
-    /// Only sketches' own colours (#18115) changed: evaluation leaves them out of the sketch's
-    /// fingerprint and display reads them from the design, so the model stays valid. The same
-    /// whole-Document proof as [`Document::differs_only_in_render`].
-    pub fn differs_only_in_sketch_colors(&self, previous: &Document) -> bool {
-        fn colors(doc: &Document) -> Vec<Option<[u8; 3]>> {
-            doc.features.iter().map(|f| if let FeatureKind::Sketch { sketch, .. } = &f.kind { sketch.view.color } else { None }).collect()
+    /// Only sketches' own colours (#18115) or notes (#8092) changed: evaluation leaves them out of
+    /// the sketch's fingerprint and display reads them from the design, so the model stays valid.
+    /// The same whole-Document proof as [`Document::differs_only_in_render`].
+    pub fn differs_only_in_sketch_display(&self, previous: &Document) -> bool {
+        fn sketch(f: &Feature) -> Option<&solidcraft_sketch::Sketch> {
+            if let FeatureKind::Sketch { sketch, .. } = &f.kind { Some(sketch) } else { None }
         }
-        let now = colors(self);
-        if self.features.len() != previous.features.len() || now == colors(previous) {
+        let same = |(a, b): (&Feature, &Feature)| match (sketch(a), sketch(b)) {
+            (Some(a), Some(b)) => a.view.color == b.view.color && a.notes == b.notes,
+            _ => true,
+        };
+        if self.features.len() != previous.features.len() || self.features.iter().zip(&previous.features).all(same) {
             return false;
         }
         let mut normalized = previous.clone();
-        for (f, color) in normalized.features.iter_mut().zip(now) {
-            if let FeatureKind::Sketch { sketch, .. } = &mut f.kind {
-                sketch.view.color = color;
+        for (f, now) in normalized.features.iter_mut().zip(&self.features) {
+            if let (FeatureKind::Sketch { sketch: old, .. }, Some(now)) = (&mut f.kind, sketch(now)) {
+                old.view.color = now.view.color;
+                old.take_notes_of(now);
             }
         }
         *self == normalized

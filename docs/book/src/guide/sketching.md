@@ -262,6 +262,13 @@ circle and update the outline when the inline **Sides** value changes. A polygon
 has a **Length** box for the side from the first click and the same **Sides** box; a typed length
 becomes a dimension of that side, and the other sides stay equal to it.
 
+**Sketch Note** pins a remark to a place in the sketch, such as where a dimension comes from. Click where
+it goes, type it (Shift+Enter starts a new line) and press Enter. Double-click a note to edit it, drag it to
+move it, and press Delete to remove it. Notes are shown while their sketch is edited, and **Show notes** in the
+Sketch Palette hides them. They are only for reading: the solver, profiles and features ignore them. For letters
+to extrude or emboss, use Text. The commands are `sketch.note.add`, `sketch.note.update`, `sketch.note.delete`
+and `sketch.note.list`.
+
 **Text** is set in the built-in font (Liberation Sans) unless it is given another: `sketch.text` and
 `sketch.edit_text` take a `font`, the family or full name of an installed font ("DejaVu Sans") or the path
 of a `.ttf` / `.otf` file, and the **Edit Text** dialog has a **Font** field for it. An unknown font is an

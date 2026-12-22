@@ -6452,3 +6452,48 @@ fn crossing_loops_of_a_large_simple_polygon_search_for_no_curve() {
     assert_eq!(crossing_loops(&sk), Vec::new());
     assert_eq!(ID_SEARCHES.with(std::cell::Cell::get), 0, "id searches in the crossing check");
 }
+
+/// Notes (#8092) are edited by id, ids are never used twice, and nothing the solver reads changes.
+#[test]
+fn notes_are_kept_by_id_and_leave_the_solve_alone() {
+    let mut sk = Sketch::new();
+    sk.add_line(v(0., 0.), v(10., 0.), None, None, None).unwrap();
+    let (points, before) = (sk.points.clone(), sk.solve_fingerprint());
+    let a = sk.add_note(v(3., 4.), "Hose barb\nsee the data sheet").unwrap();
+    let b = sk.add_note(v(5., 6.), "second").unwrap();
+    assert_ne!(a, b);
+    sk.update_note(&a, Some(v(7., 8.)), None).unwrap();
+    sk.update_note(&b, None, Some("changed")).unwrap();
+    assert_eq!(sk.note(&a).map(|n| (n.at, n.text.as_str())), Some((v(7., 8.), "Hose barb\nsee the data sheet")));
+    assert_eq!(sk.note(&b).map(|n| (n.at, n.text.as_str())), Some((v(5., 6.), "changed")));
+    sk.remove_note(&b).unwrap();
+    assert!(sk.note(&b).is_none());
+    let c = sk.add_note(v(0., 0.), "third").unwrap();
+    assert_ne!(b, c, "a removed note's id is not given again");
+    assert_eq!(sk.solve_fingerprint(), before);
+    assert_eq!(sk.points, points);
+}
+
+/// Text and places a note can't hold are refused, and the note there stays as it was.
+#[test]
+fn a_note_refuses_blank_or_endless_text_and_places_out_of_range() {
+    let mut sk = Sketch::new();
+    let long = "x".repeat(MAX_NOTE_CHARS);
+    let id = sk.add_note(v(0., 0.), &long).unwrap();
+    let kept = sk.clone();
+    for text in ["", " \n\t", &format!("{long}x")] {
+        assert!(sk.add_note(v(0., 0.), text).is_err());
+        assert!(sk.update_note(&id, Some(v(1., 1.)), Some(text)).is_err());
+    }
+    for at in [v(f64::NAN, 0.), v(0., f64::INFINITY), v(1e300, 0.)] {
+        assert!(sk.add_note(at, "here").is_err());
+        assert!(sk.update_note(&id, Some(at), Some("here")).is_err());
+    }
+    assert!(sk.update_note("note99", None, Some("here")).is_err());
+    assert!(sk.remove_note("note99").is_err());
+    assert_eq!(sk, kept);
+    while sk.notes.len() < MAX_NOTES {
+        sk.add_note(v(0., 0.), "more").unwrap();
+    }
+    assert!(sk.add_note(v(0., 0.), "one too many").is_err());
+}

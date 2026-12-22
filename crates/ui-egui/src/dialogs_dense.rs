@@ -129,6 +129,7 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::Tspline(_) => Some("surface.tspline"),
         Kind::TsplineEdit(_) => Some("surface.tspline"),
         Kind::Generator(_) => Some("generator.insert"),
+        Kind::Note(k) if k.sketch.is_some() => Some(crate::sketch_notes::ADD),
         Kind::Note(_) => Some(crate::model_notes::ADD),
         Kind::ModelGdt(k) => k.dialog_command(),
         Kind::Plastic(k) => match k {

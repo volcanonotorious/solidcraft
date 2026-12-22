@@ -1645,6 +1645,41 @@ fn a_sketch_colour_is_saved_only_when_set() {
     assert_eq!(saved.sketch_color(second), None, "only the sketch given a colour has one");
 }
 
+/// A sketch's notes (#8092): a design without any saves as before, one with them reads them back,
+/// and a note added, changed or removed builds nothing again.
+#[test]
+fn a_sketchs_notes_are_saved_and_build_nothing_again() {
+    let mut doc = Document::new("Notes");
+    let id = doc.add_feature(line_sketch(PlaneRef::Origin { name: "XY".into() }, Vec2::new(10.0, 1.0)), None).unwrap();
+    let plain = doc.to_json();
+    assert!(!plain.contains("notes") && !plain.contains("hide_notes"), "a design without sketch notes saves no key for them");
+    assert_eq!(Document::from_json(&plain).unwrap().to_json(), plain);
+    let mut model = Model::new();
+    model.evaluate(&doc);
+
+    let note = doc.sketch_mut(id).unwrap().add_note(Vec2::new(3.0, 4.0), "Hose barb").unwrap();
+    model.evaluate(&doc);
+    assert_eq!(model.last_recomputed, 0, "a new note");
+    let saved = Document::from_json(&doc.to_json()).unwrap();
+    assert_eq!(saved.sketch(id).unwrap().notes, doc.sketch(id).unwrap().notes);
+    assert_eq!(saved.to_json(), doc.to_json());
+
+    doc.sketch_mut(id).unwrap().update_note(&note, Some(Vec2::new(5.0, 6.0)), Some("Hose barb, 9.5 mm")).unwrap();
+    model.evaluate(&doc);
+    assert_eq!(model.last_recomputed, 0, "a changed note");
+    let noted = doc.clone();
+    doc.sketch_mut(id).unwrap().remove_note(&note).unwrap();
+    model.evaluate(&doc);
+    assert_eq!(model.last_recomputed, 0, "a removed note");
+    assert!(doc.differs_only_in_sketch_display(&noted));
+
+    // A changed curve is no note: the sketch is built again.
+    doc.sketch_mut(id).unwrap().points[0].pos.x += 1.0;
+    assert!(!doc.differs_only_in_sketch_display(&noted));
+    model.evaluate(&doc);
+    assert_eq!(model.last_recomputed, 1);
+}
+
 /// Construction geometry can follow another part in a sketch while the whole boundary extruded
 /// from it stays put. A shared point still moves the drawn curve, and a missing boundary fails.
 #[test]

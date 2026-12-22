@@ -1068,6 +1068,9 @@ pub struct SketchView {
     /// Hide the construction sides of spline control polygons.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_control_polygons: bool,
+    /// The sketch's notes are not drawn (#8092).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_notes: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_grid: bool,
     /// Clicks don't snap to the grid.
@@ -1220,6 +1223,10 @@ pub struct Sketch {
     /// Curves drawn from formulas (#8352): the fit point splines they place, with their formulas.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::equation::saved_equations")]
     pub equations: Vec<crate::equation::EquationCurve>,
+    /// Text pinned to places on the sketch plane, for people to read (#8092). It is no geometry:
+    /// evaluation leaves it out of the sketch's fingerprint, so a changed note rebuilds nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<crate::note::SketchNote>,
     /// Next number per id prefix (`l` → l1, l2…).
     #[serde(default)]
     counters: std::collections::BTreeMap<String, u64>,
@@ -1248,6 +1255,7 @@ impl Sketch {
             wire_constraints,
             wires_joined,
             equations,
+            notes: _,
             counters: _,
             view: _,
             frame,
@@ -1304,6 +1312,7 @@ impl Sketch {
             wires_joined: false,
             frame: SketchFrame(None),
             equations: Vec::new(),
+            notes: Vec::new(),
             counters: Default::default(),
             view: SketchView::default(),
         }
@@ -1315,6 +1324,16 @@ impl Sketch {
     /// what the evaluated sketch does.
     pub fn clear_id_counters(&mut self) {
         self.counters.clear();
+    }
+
+    /// Take the notes of `other`, another state of this sketch, with the counter their ids come
+    /// from: what is left to tell the two apart is what evaluation reads.
+    pub fn take_notes_of(&mut self, other: &Sketch) {
+        self.notes.clone_from(&other.notes);
+        match other.counters.get(crate::note::ID_PREFIX) {
+            Some(&n) => self.counters.insert(crate::note::ID_PREFIX.into(), n),
+            None => self.counters.remove(crate::note::ID_PREFIX),
+        };
     }
 
     /// Where the points, curves and links end now, and the id counters: see
@@ -1379,6 +1398,7 @@ impl Sketch {
             .saturating_add(self.links.len())
             .saturating_add(self.wires.len())
             .saturating_add(self.wire_constraints.len())
+            .saturating_add(self.notes.len())
             .saturating_add(
                 self.offsets.iter().filter_map(|r| r.topology.as_ref()).fold(0usize, |n, r| n.saturating_add(r.roles.len()).saturating_add(1)),
             )
@@ -1406,7 +1426,7 @@ impl Sketch {
     }
 
     /// Every id the sketch holds: its points, curves, constraints, patterns, links, wires and
-    /// their 3D constraints, and offset topologies with their outputs (what
+    /// their 3D constraints, notes, and offset topologies with their outputs (what
     /// [`Sketch::id_taken`] searches).
     fn all_ids(&self) -> impl Iterator<Item = &str> {
         self.points
@@ -1419,6 +1439,7 @@ impl Sketch {
             .chain(self.links.iter().map(|l| l.id.as_str()))
             .chain(self.wires.iter().map(|w| w.id.as_str()))
             .chain(self.wire_constraints.iter().map(|c| c.id.as_str()))
+            .chain(self.notes.iter().map(|n| n.id.as_str()))
             .chain(
                 self.offsets
                     .iter()
@@ -1444,6 +1465,7 @@ impl Sketch {
             || self.links.iter().any(|l| l.id == id)
             || self.wires.iter().any(|w| w.id == id)
             || self.wire_constraints.iter().any(|c| c.id == id)
+            || self.notes.iter().any(|n| n.id == id)
             || self.offsets.iter().filter_map(|r| r.topology.as_ref()).any(|r| r.id == id || r.roles.iter().any(|role| role.output == id))
     }
 
@@ -2181,6 +2203,13 @@ impl Sketch {
         // Dimension texts keep their places relative to what they measure.
         for t in out.constraints.iter_mut().filter_map(|c| c.text.as_mut()) {
             *t = scale(*t);
+        }
+        // So do notes, beside the geometry they are about.
+        for n in &mut out.notes {
+            let at = scale(n.at);
+            if in_range(at) {
+                n.at = at;
+            }
         }
         Some(out)
     }

@@ -32,6 +32,16 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, _bodies: &[String]
                 crate::model_notes::delete(app, note);
             }
         }
+        "ui.editSketchNote" => {
+            if let Some(note) = p.get("note").and_then(Value::as_str) {
+                crate::sketch_notes::edit(app, note);
+            }
+        }
+        "ui.deleteSketchNote" => {
+            if let Some(note) = p.get("note").and_then(Value::as_str) {
+                crate::sketch_notes::delete(app, note);
+            }
+        }
         "ui.editAnnotation" => {
             if let Some(id) = id_of(p, "annotation") {
                 crate::model_gdt::edit(app, id);

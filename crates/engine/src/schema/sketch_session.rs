@@ -223,6 +223,7 @@ option_flags!(
     show_projected,
     show_construction,
     show_control_polygons,
+    show_notes,
     grid,
     snap,
     slice,
@@ -1147,6 +1148,10 @@ pub struct OptionsParams {
     #[serde(default, deserialize_with = "show_control_polygons", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<bool>")]
     pub show_control_polygons: Option<bool>,
+    /// Show the notes.
+    #[serde(default, deserialize_with = "show_notes", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<bool>")]
+    pub show_notes: Option<bool>,
     /// Show the grid.
     #[serde(default, deserialize_with = "grid", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<bool>")]
@@ -1185,6 +1190,8 @@ pub struct SketchOptions {
     pub show_construction: bool,
     /// Spline control polygons are shown.
     pub show_control_polygons: bool,
+    /// The notes are shown.
+    pub show_notes: bool,
     /// The grid is shown.
     pub grid: bool,
     /// Clicks snap to the grid.

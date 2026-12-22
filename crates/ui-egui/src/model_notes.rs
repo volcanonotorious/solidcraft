@@ -36,6 +36,8 @@ pub struct Draft {
     pub picked: Option<Sel>,
     /// The text as typed.
     pub text: String,
+    /// The note is a sketch's (`sketch_notes`), not the model's: `anchor` is its place in the view.
+    pub sketch: Option<crate::sketch_notes::InSketch>,
 }
 
 /// The notes in the view between frames: the callout selected (in the design open when it was
@@ -79,7 +81,7 @@ pub(crate) fn edit(app: &mut SolveApp, note: ObjectId) {
         // The point stays where it is: only the text is edited.
         d.inputs.clear();
         d.active = 0;
-        d.kind = Kind::Note(Draft { note: Some(note), anchor: Some(anchor), picked: None, text });
+        d.kind = Kind::Note(Draft { note: Some(note), anchor: Some(anchor), text, ..Default::default() });
     }
 }
 
@@ -104,12 +106,12 @@ fn finite(p: [f64; 3]) -> Option<[f64; 3]> {
     p.iter().all(|v| v.is_finite()).then_some(p)
 }
 
-/// Where the note is anchored: the note's own point while its text is edited; the point clicked
-/// for the pick in Point; else the point that pick stands for (a face selected before the tool
-/// started). A cleared Point has none, unless the point was given with no pick (Add Note Here
-/// over empty Point).
+/// Where the note is anchored: the note's own point while its text is edited, and for a note in a
+/// sketch; the point clicked for the pick in Point; else the point that pick stands for (a face
+/// selected before the tool started). A cleared Point has none, unless the point was given with no
+/// pick (Add Note Here over empty Point).
 fn anchor(app: &SolveApp, k: &Draft, inputs: &[SelInput]) -> Option<[f64; 3]> {
-    if k.note.is_some() {
+    if k.note.is_some() || k.sketch.is_some() {
         return k.anchor;
     }
     match selection::items(inputs, 0).first() {
@@ -144,6 +146,12 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &Draft, inputs: &[SelIn
 /// The command OK runs: `note.add` at the anchor, or `note.update` with the new text.
 pub fn commands(app: &SolveApp, k: &Draft, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let text = k.text.trim();
+    if let Some(on) = &k.sketch {
+        if text.is_empty() {
+            return Err(tr!(app, "ui.note_type_first").into());
+        }
+        return Ok(crate::sketch_notes::commands(app, on, text));
+    }
     if let Some(note) = k.note {
         if text.is_empty() {
             return Err(tr!(app, "ui.note_type_first").into());
@@ -338,7 +346,7 @@ mod tests {
         let h = crate::scenario::Harness::new();
         let app = &h.app;
         let inputs = start(app, ADD).map(|(_, inputs)| inputs).unwrap_or_default();
-        let draft = |text: &str, anchor: Option<[f64; 3]>| Draft { note: None, anchor, picked: None, text: text.into() };
+        let draft = |text: &str, anchor: Option<[f64; 3]>| Draft { anchor, text: text.into(), ..Default::default() };
         assert!(commands(app, &draft("Check this", None), &inputs).is_err(), "no point picked yet");
         assert!(commands(app, &draft("  \n", Some([1.0, 2.0, 3.0])), &inputs).is_err(), "no text typed yet");
         let ok = commands(app, &draft("Check this\n", Some([1.0, 2.0, 3.0])), &inputs).unwrap_or_default();
@@ -351,14 +359,14 @@ mod tests {
             }
             sel
         };
-        let clicked = Draft { note: None, anchor: Some([1.0, 0.0, 10.0]), picked: Some(face(1.0)), text: "Here".into() };
+        let clicked = Draft { anchor: Some([1.0, 0.0, 10.0]), picked: Some(face(1.0)), text: "Here".into(), ..Default::default() };
         let mut inputs = inputs;
         assert!(commands(app, &clicked, &inputs).is_err(), "a cleared Point leaves no anchor");
         inputs[0].items = vec![face(5.0)];
         assert_eq!(commands(app, &clicked, &inputs).unwrap_or_default()[0].1["anchor"], json!([5.0, 0.0, 10.0]), "a new pick, its own point");
         inputs[0].items = vec![face(1.0)];
         assert_eq!(commands(app, &clicked, &inputs).unwrap_or_default()[0].1["anchor"], json!([1.0, 0.0, 10.0]));
-        let edit = Draft { note: Some(ObjectId::numbered(7)), anchor: Some([0.0; 3]), picked: None, text: "New text".into() };
+        let edit = Draft { note: Some(ObjectId::numbered(7)), anchor: Some([0.0; 3]), text: "New text".into(), ..Default::default() };
         assert_eq!(commands(app, &edit, &[]).unwrap_or_default(), vec![("note.update".to_string(), json!({"note": 7, "text": "New text"}))]);
     }
 }

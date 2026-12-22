@@ -309,6 +309,7 @@ pub const DOCUMENTED: &[&str] = &[
     "sketch.merge_lines",
     "sketch.mirror",
     "sketch.move",
+    "sketch.note.add",
     "sketch.offset",
     "sketch.paste",
     "sketch.pattern.circular",

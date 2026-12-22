@@ -3683,6 +3683,130 @@ fn a_note_callout_edits_deletes_and_hides_like_the_rest_of_the_model() {
     assert!(h.at(&callout).is_err(), "a hidden note has no callout");
 }
 
+/// A 40 x 30 rectangle being sketched on XY, seen straight on at 1280 x 720, with no snapping.
+fn sketch_for_notes() -> (Harness, u64) {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let id = h.app.run("sketch.create", json!({"plane": "XY"})).unwrap()["sketch"].as_u64().unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]})).unwrap();
+    h.app.run("sketch.options", json!({"snap": false})).unwrap();
+    h.run(&json!([{"call": "ui.resize", "params": {"width": 1280, "height": 720}}])).unwrap();
+    h.settle();
+    (h, id)
+}
+
+/// The notes in the sketch: (id, place, text).
+fn sketch_notes(h: &Harness, sketch: u64) -> Vec<(String, cad_values::Vec2, String)> {
+    h.app.session.doc.sketch(sketch).unwrap().notes.iter().map(|n| (n.id.clone(), n.at, n.text.clone())).collect()
+}
+
+/// Sketch Note (#8092): a click in the sketch opens a text box there, the text is typed in it, and
+/// Enter adds the note with `sketch.note.add`, one undo step. Esc leaves nothing.
+#[test]
+fn a_sketch_note_is_typed_where_the_sketch_was_clicked() {
+    let (mut h, id) = sketch_for_notes();
+    let undo = h.app.session.undo.len();
+    h.run(&json!([
+        {"start": "sketch.note.add"},
+        {"click": {"sketch": [25, 12]}},
+        {"text": "Hose barb"},
+        {"key": "Enter", "shift": true},
+        {"text": "see the data sheet"},
+        {"key": "Enter"},
+    ]))
+    .unwrap();
+    h.settle();
+    assert!(h.app.dialog.is_none(), "Enter adds the note");
+    let notes = sketch_notes(&h, id);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].2, "Hose barb\nsee the data sheet");
+    assert!((notes[0].1.x - 25.0).abs() < 0.5 && (notes[0].1.y - 12.0).abs() < 0.5, "{notes:?}");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    assert!(h.app.session.doc.notes.is_empty(), "it is the sketch's note, not the model's");
+
+    h.run(&json!([{"start": "sketch.note.add"}, {"click": {"sketch": [5, 5]}}, {"text": "Not this one"}, {"key": "Escape"}])).unwrap();
+    h.settle();
+    assert!(h.app.dialog.is_none(), "Esc closes the box");
+    assert_eq!(sketch_notes(&h, id), notes);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    assert_eq!(h.app.session.active_sketch, Some(id), "the sketch stays open");
+}
+
+/// A sketch note in the view: a double-click edits its text, a drag moves it, Delete and the
+/// right-click menu remove it, each one undo step; a finished sketch draws none.
+#[test]
+fn a_sketch_note_is_edited_dragged_and_deleted_in_the_view() {
+    use crate::context_menu::{Target, items, run_item};
+    let (mut h, id) = sketch_for_notes();
+    let note = h.app.run("sketch.note.add", json!({"at": [20, 15], "text": "Old text"})).unwrap()["note"].as_str().unwrap().to_owned();
+    h.settle();
+    let callout = json!({"handle": format!("sketch_note:{note}")});
+    let undo = h.app.session.undo.len();
+
+    h.run(&json!([{"click": callout.clone()}, {"click": callout.clone(), "double": true}])).unwrap();
+    assert!(crate::sketch_notes::writing(&h.app), "a double-click edits the note");
+    h.run(&json!([{"key": "A", "cmd": true}, {"text": "New text"}, {"key": "Enter"}])).unwrap();
+    h.settle();
+    assert_eq!(sketch_notes(&h, id), [(note.clone(), cad_values::Vec2::new(20.0, 15.0), "New text".to_owned())]);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+
+    let points = h.app.session.doc.sketch(id).unwrap().points.clone();
+    let from = crate::scenario::handle_at(&format!("sketch_note:{note}")).unwrap();
+    h.step(&json!({"drag": [[from.x, from.y], [from.x + 120.0, from.y + 60.0]]})).unwrap();
+    h.settle();
+    let moved = sketch_notes(&h, id)[0].1;
+    let to = crate::scenario::handle_at(&format!("sketch_note:{note}")).unwrap();
+    assert!((to.x - from.x - 120.0).abs() < 1.0 && (to.y - from.y - 60.0).abs() < 1.0, "the callout is where it was let go: {from:?} {to:?}");
+    assert!(moved.x > 20.0 && moved.y < 15.0, "{moved:?}");
+    assert_eq!(h.app.session.undo.len(), undo + 2, "the whole drag is one undo step");
+    assert_eq!(h.app.session.doc.sketch(id).unwrap().points, points, "the sketch under it stays");
+
+    h.run(&json!([{"click": callout.clone()}])).unwrap();
+    assert!(crate::sketch_notes::any_selected(&h.app));
+    assert!(h.app.session.selection.is_empty(), "nothing under the callout is picked");
+    h.step(&json!({"key": "Delete"})).unwrap();
+    h.settle();
+    assert!(sketch_notes(&h, id).is_empty(), "Delete removes the note");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+    assert_eq!(sketch_notes(&h, id).len(), 1);
+
+    let menu = items(&h.app, &Target::SketchNote { sketch: id, id: note.clone() });
+    let ids: Vec<_> = menu.iter().map(|i| i.id.as_str()).filter(|i| *i != "-").collect();
+    assert_eq!(ids, ["ui.editSketchNote", "ui.deleteSketchNote"]);
+    let delete = menu.iter().find(|i| i.id == "ui.deleteSketchNote").unwrap().clone();
+    run_item(&mut h.app, &delete, egui::Pos2::ZERO);
+    assert!(sketch_notes(&h, id).is_empty());
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+    assert!(crate::scenario::handle_at(&format!("sketch_note:{note}")).is_some());
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.settle();
+    assert!(crate::scenario::handle_at(&format!("sketch_note:{note}")).is_none(), "a finished sketch draws no notes");
+}
+
+/// The palette's Show notes switch hides the callouts and keeps the notes; writing a new one while
+/// they are hidden shows them again.
+#[test]
+fn the_palette_hides_sketch_notes_and_a_new_one_shows_them() {
+    let (mut h, id) = sketch_for_notes();
+    let note = h.app.run("sketch.note.add", json!({"at": [20, 15], "text": "Kept"})).unwrap()["note"].as_str().unwrap().to_owned();
+    h.settle();
+    let shown = |h: &mut Harness| {
+        h.settle();
+        crate::scenario::handle_at(&format!("sketch_note:{note}")).is_some()
+    };
+    assert!(shown(&mut h));
+    h.step(&json!({"click": {"handle": "sketch_palette:options_fold"}})).unwrap();
+    h.settle();
+    h.step(&json!({"click": {"handle": "sketch_palette:toggle:show_notes"}})).unwrap();
+    assert!(!shown(&mut h));
+    assert_eq!(sketch_notes(&h, id).len(), 1);
+    h.run(&json!([{"start": "sketch.note.add"}, {"click": {"sketch": [5, 25]}}, {"text": "Second"}, {"key": "Enter"}])).unwrap();
+    assert!(shown(&mut h), "the notes show again with the new one");
+    assert_eq!(sketch_notes(&h, id).len(), 2);
+}
+
 /// Add Note Here, in the view's right-click menu over the model, starts the tool with its point
 /// at the exact place right-clicked, so typing and Enter add the note there.
 #[test]

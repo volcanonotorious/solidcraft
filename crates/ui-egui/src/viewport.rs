@@ -541,6 +541,8 @@ pub struct ViewportState {
     pub edit_feature: Option<u64>,
     /// Model notes: the callout selected and the one under the pointer (`model_notes`).
     pub(crate) notes: crate::model_notes::State,
+    /// The notes of the sketch being edited (`sketch_notes`).
+    pub(crate) sketch_notes: crate::sketch_notes::State,
     /// Single sketch curve selected by a pen or finger: its quick size label.
     pub(crate) tap_size: Option<(u64, String)>,
     /// The centre or midpoint most recently hovered for visual H/V tracking.
@@ -13464,6 +13466,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 // The GD&T tool's place on its plane, or a placed frame or datum opened in it.
             } else if app.tool.is_none() && app.dialog.is_none() && crate::model_notes::click(app, p, resp.double_clicked()) {
                 // A note's callout: selected, or edited in place on a double-click.
+            } else if app.tool.is_none() && app.dialog.is_none() && crate::sketch_notes::click(app, p, resp.double_clicked()) {
+                // The same for a note of the sketch being edited.
             } else if app.tool.is_none() && app.dialog.is_none() && crate::model_weld_symbols::click(app, p, resp.double_clicked()) {
                 // A weld's symbol: its weld selected, or opened in the Weld panel on a double-click.
             } else if let Some((Hit::TsplineMarker { handle }, None)) = &cand {
@@ -13887,6 +13891,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             .drag_started_by(egui::PointerButton::Primary)
             .then(|| ui.input(|i| i.pointer.press_origin()))
             .flatten()
+            .filter(|a| {
+                let from = on_plane(app, *a);
+                !crate::sketch_notes::drag_start(app, *a, from)
+            })
             .filter(|a| !crate::sketch_text_handles::drag_start(app, &proj, *a) && !crate::sketch3d::drag_start(app, &proj, *a))
             .map(|a| (a, pick(app, &proj, a).into_iter().next()));
         // A drag from a tangent handle a selected spline only shows stores its handles first,
@@ -13924,6 +13932,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && let Some(p) = drag_at
         {
             crate::sketch_text_handles::drag_to(app, &proj, p, mods.shift);
+        }
+        if crate::sketch_notes::dragging(app)
+            && (resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped())
+            && let Some(q) = drag_at.and_then(|p| on_plane(app, p))
+        {
+            crate::sketch_notes::drag_to(app, q);
         }
         if crate::dim_view::dragging()
             && (resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped())
@@ -14086,6 +14100,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::sketch_text_move::end_drag(app);
             crate::dim_view::drag_end();
             crate::sketch3d::drag_end();
+            crate::sketch_notes::drag_end(app);
         }
     }
     // Dragging an annotation plane dimension's value moves its text on its plane, as in a sketch
@@ -14131,6 +14146,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     if crate::sketch_text_handles::dragging(app) && !crate::ui_kit::input_blocked() && !ui.input(|i| i.pointer.primary_down()) {
         crate::sketch_text_handles::drag_end(app);
+    }
+    if crate::sketch_notes::dragging(app) && !crate::ui_kit::input_blocked() && !ui.input(|i| i.pointer.primary_down()) {
+        crate::sketch_notes::drag_end(app);
     }
     // Dragging a part moves its free chain (outside sketches), or reaches within its joints
     // when the chain is anchored. Shift, Ctrl/Cmd or Alt held as the drag starts
@@ -14316,6 +14334,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         && !crate::dim_view::dragging()
         && !crate::sketch3d::dragging()
         && !crate::sketch_text_handles::dragging(app)
+        && !crate::sketch_notes::dragging(app)
         && !crate::plane_resize::dragging()
         && !crate::feature_dims::dragging()
     {
@@ -14378,6 +14397,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::model_annotations::draw(app, &painter, &proj);
     crate::model_weld_symbols::draw(app, &painter, &proj);
     crate::model_gdt::show(app, &painter, &proj, hover.filter(|_| inside));
+    crate::sketch_notes::show(app, &painter, &proj, hover.filter(|_| inside));
     crate::model_notes::show(app, ui, &painter, &proj, hover.filter(|_| inside));
     if !primary_down && !ui.input(|i| i.pointer.primary_pressed()) {
         crate::dim_view::clear_consumed_outside_press();
@@ -15790,9 +15810,13 @@ fn grid_centre(tf: Vec3, back: Vec3, n: Vec3, ext: f64) -> Vec3 {
     if len > ext && len > 0.0 { under + along * (ext / len) } else { under + along }
 }
 
-/// Whether any interactive sketch drag is active (geometry, dimension label, text handle, or 3D sketch).
+/// Whether any interactive sketch drag is active (geometry, dimension label, text handle, note, or 3D sketch).
 pub(crate) fn sketch_dragging(app: &SolveApp) -> bool {
-    app.viewport.point_drag.is_some() || crate::dim_view::dragging() || crate::sketch_text_handles::dragging(app) || crate::sketch3d::dragging()
+    app.viewport.point_drag.is_some()
+        || crate::dim_view::dragging()
+        || crate::sketch_text_handles::dragging(app)
+        || crate::sketch_notes::dragging(app)
+        || crate::sketch3d::dragging()
 }
 
 /// Hover feedback for the active sketch's points and curves (drawn on top of everything).
@@ -16465,7 +16489,6 @@ pub(crate) fn note_callouts(app: &SolveApp, painter: &egui::Painter, proj: &Proj
     if crate::sketch_view::active_sketch(app).is_some() {
         return Vec::new();
     }
-    let t = Tokens::get();
     // The note whose text is edited in place: its box stands where its callout was.
     let editing = crate::model_notes::editing(app);
     app.session
@@ -16475,8 +16498,7 @@ pub(crate) fn note_callouts(app: &SolveApp, painter: &egui::Painter, proj: &Proj
         .filter(|n| !n.hidden && Some(n.id) != editing && crate::model_annotations::note_shown(app, n))
         .filter_map(|n| {
             let anchor = proj.to_screen(n.anchor)?;
-            let galley = painter.layout(n.text.clone(), FontId::proportional(t.font_small), t.text, NOTE_WRAP_WIDTH);
-            let text_rect = Rect::from_min_size(anchor + vec2(14.0, -14.0) - vec2(0.0, galley.size().y + 8.0), galley.size() + vec2(12.0, 8.0));
+            let Callout { rect: text_rect, galley } = Callout::new(painter, anchor, &n.text);
             Some(DrawnNote { id: n.id, anchor, text_rect, text: n.text.clone(), galley })
         })
         .collect()
@@ -16486,25 +16508,46 @@ pub(crate) fn draw_notes(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     if app.session.doc.notes.is_empty() {
         return;
     }
-    let t = Tokens::get();
     for note in note_callouts(app, painter, proj) {
-        // A leader from the anchor to the text box, the dot, then the callout itself:
-        // a rounded panel with the text, always parallel to the screen.
-        painter.line_segment([note.anchor, note.text_rect.left_bottom() + vec2(6.0, -4.0)], Stroke::new(1.0, t.accent));
-        painter.circle_filled(note.anchor, 3.0, t.accent);
-        painter.rect_filled(note.text_rect, 4.0, t.panel);
+        let (selected, hovered) = (app.viewport.notes.selected == Some(note.id), app.viewport.notes.hovered == Some(note.id));
+        Callout { rect: note.text_rect, galley: note.galley }.paint(painter, note.anchor, selected, hovered);
+    }
+}
+
+/// A note's text box beside its anchor, screen space: a model note's or a sketch note's.
+pub(crate) struct Callout {
+    pub rect: Rect,
+    galley: std::sync::Arc<egui::Galley>,
+}
+
+impl Callout {
+    /// `text` laid out up and to the right of `anchor`.
+    pub fn new(painter: &egui::Painter, anchor: Pos2, text: &str) -> Callout {
+        let t = Tokens::get();
+        let galley = painter.layout(text.to_owned(), FontId::proportional(t.font_small), t.text, NOTE_WRAP_WIDTH);
+        let rect = Rect::from_min_size(anchor + vec2(14.0, -14.0) - vec2(0.0, galley.size().y + 8.0), galley.size() + vec2(12.0, 8.0));
+        Callout { rect, galley }
+    }
+
+    /// A leader from the anchor to the text box, the dot, then the callout itself: a rounded
+    /// panel with the text, always parallel to the screen.
+    pub fn paint(&self, painter: &egui::Painter, anchor: Pos2, selected: bool, hovered: bool) {
+        let t = Tokens::get();
+        painter.line_segment([anchor, self.rect.left_bottom() + vec2(6.0, -4.0)], Stroke::new(1.0, t.accent));
+        painter.circle_filled(anchor, 3.0, t.accent);
+        painter.rect_filled(self.rect, 4.0, t.panel);
         // A selected callout is outlined as a selected edge is; the one under the pointer, thicker.
-        let outline = if app.viewport.notes.selected == Some(note.id) {
+        let outline = if selected {
             Stroke::new(2.0, t.sel_edge)
-        } else if app.viewport.notes.hovered == Some(note.id) {
+        } else if hovered {
             Stroke::new(2.0, t.accent)
         } else {
             Stroke::new(1.0, t.accent)
         };
-        painter.rect_stroke(note.text_rect, 4.0, outline, egui::StrokeKind::Inside);
+        painter.rect_stroke(self.rect, 4.0, outline, egui::StrokeKind::Inside);
         // The wrapped layout the box was sized from, not a fresh single-line one: a long note
         // wraps inside its box instead of running out of it.
-        painter.galley(note.text_rect.min + vec2(6.0, 4.0), note.galley.clone(), t.text);
+        painter.galley(self.rect.min + vec2(6.0, 4.0), self.galley.clone(), t.text);
     }
 }
 
