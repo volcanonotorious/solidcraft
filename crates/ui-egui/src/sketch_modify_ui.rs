@@ -89,7 +89,7 @@ const OFFSET_MODE_ICONS: [&str; 3] = ["offset_one_side", "offset_two_sides", "of
 /// Index of Two Sides in [`OFFSET_MODES`] (the mode with a second distance).
 const TWO_SIDES: usize = 1;
 /// Index of Symmetric in [`OFFSET_MODES`].
-const SYMMETRIC: usize = 2;
+pub(crate) const SYMMETRIC: usize = 2;
 
 /// Whether an offset mode index is Symmetric (which hides Flip and offsets both ways).
 pub(crate) fn offset_symmetric(mode: usize) -> bool {

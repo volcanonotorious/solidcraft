@@ -94,6 +94,20 @@ see [Parameters and expressions](parameters.md).
 In an Extrude that is being made, Shift+Enter applies it as a new body, whatever it would have joined
 or cut; Enter alone applies it as the dialog shows.
 
+In a dialog, Tab goes to the next field and Shift+Tab to the one before, round from the last to the
+first; the keyboard stays in the dialog, which scrolls to the field. From a value box in the view, Tab
+goes on from that value's row in the dialog. From a pick field, Tab goes to the first control after
+the picks. In Move/Copy's box in the view, Tab steps through its values instead.
+
+While you type a value in a dialog with a Direction, these keys choose the side without leaving the
+value, so an extrude needs no mouse: type the distance, Shift+Space, Enter.
+
+| Key | Action |
+|---|---|
+| Shift+Space | turn Symmetric on, or off again (Extrude, Revolve, Thicken, the surface Extrude and Revolve, and Offset in a sketch) |
+| Space, with the whole value selected (as when Tab lands in it) | the same; otherwise Space types a space, as in `30 mm` |
+| Ctrl+Shift+Space | reverse the direction (Extrude, the surface Extrude, and Offset in a sketch); Symmetric has none to reverse |
+
 Mouse and touch:
 
 | Action | Result |

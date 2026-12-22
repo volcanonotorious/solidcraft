@@ -2110,29 +2110,11 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             }
             if ty == 0 {
                 // One Side, Two Sides (a second angle), Symmetric (the angle split).
-                let cur = if d.extra.contains_key("angle2") {
-                    1
-                } else if d.extra.get("direction").is_some() {
-                    2
-                } else {
-                    0
-                };
+                let cur = super::keys::revolve_direction(&d.extra);
                 let mut dir = cur;
                 render(host, [Field::segments("revolve_direction", "Direction", &mut dir, &["One Side", "Two Sides", "Symmetric"], &[])]);
                 if dir != cur {
-                    if let Some(value) = d.extra.remove("angle2") {
-                        d.revolve_second_angle = value.as_str().map(str::to_owned);
-                    }
-                    d.extra.remove("direction");
-                    match dir {
-                        1 => {
-                            d.extra.insert("angle2".into(), json!(d.revolve_second_angle.as_deref().unwrap_or("90 deg")));
-                        }
-                        2 => {
-                            d.extra.insert("direction".into(), json!("symmetric"));
-                        }
-                        _ => {}
-                    }
+                    super::keys::set_revolve_direction(&mut d.extra, &mut d.revolve_second_angle, dir);
                 }
                 enter |=
                     render(host, [Field::step("angle", "Angle", angle, "", "10 deg", &(|text, delta| angle_step(text, delta, 10.0, Some(360.0))))]);

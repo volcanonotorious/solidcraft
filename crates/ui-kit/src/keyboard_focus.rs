@@ -273,6 +273,27 @@ impl egui::Plugin for TabSelects {
     }
 }
 
+fn tab_cell_id() -> egui::Id {
+    egui::Id::unique("sc_tab_kept_in_cell")
+}
+
+/// Whether the box `id` is a table cell that keeps Tab for its table ([`keep_tab_in_cell`]).
+pub fn keeps_tab(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.data(|data| data.get_temp::<egui::Id>(tab_cell_id())) == Some(id)
+}
+
+/// The widgets of `layer` that take the keyboard, in the order they were last drawn.
+pub fn tab_stops(ctx: &egui::Context, layer: egui::LayerId) -> Vec<egui::Id> {
+    ctx.viewport(|viewport| {
+        // Before a pass has drawn the layer, the pass before it still holds its widgets.
+        [&viewport.this_pass, &viewport.prev_pass]
+            .into_iter()
+            .map(|pass| pass.widgets.get_layer(layer).filter(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id).collect::<Vec<_>>())
+            .find(|stops| !stops.is_empty())
+            .unwrap_or_default()
+    })
+}
+
 /// How the keyboard came to a box.
 #[derive(Clone, Copy)]
 enum Arrival {
@@ -363,6 +384,7 @@ pub fn keep_tab_in_cell(ui: &egui::Ui, response: &egui::Response) {
     if response.has_focus() {
         let filter = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false };
         ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+        ui.data_mut(|data| data.insert_temp(tab_cell_id(), response.id));
     }
 }
 

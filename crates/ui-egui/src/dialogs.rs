@@ -30,6 +30,7 @@ use solidcraft_theme::Tokens;
 mod auto;
 #[path = "dialogs_dense.rs"]
 mod dense;
+pub(crate) mod keys;
 mod pick_list;
 #[path = "dialogs_split_trim.rs"]
 pub(crate) mod split_trim;
@@ -984,6 +985,7 @@ pub struct Dialog {
     pub focus: bool,
     /// Last focused value editor, shared by the form and its on-canvas value box.
     value_focus: Option<egui::Id>,
+    keys: keys::State,
     /// Whether any widget held keyboard focus at the end of the previous frame.
     pub(crate) had_keyboard_focus: bool,
     /// A viewport press or click returns the keyboard after selection and canvas updates.
@@ -1515,6 +1517,7 @@ impl Dialog {
             default_material: Default::default(),
             focus: true,
             value_focus: None,
+            keys: Default::default(),
             had_keyboard_focus: false,
             restore_value_focus: false,
             awaiting_pick: false,
@@ -8349,7 +8352,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     Kind::Section { .. } => None,
                     _ => crate::tool_form::unknown_variable(&app.session.doc, error),
                 };
-                let (accepted, fields) = crate::tool_form::value_fields(ctx, unknown, || dense::rows(app, ctx, d, ui));
+                let (accepted, fields) =
+                    crate::tool_form::value_fields(ctx, unknown, || keys::show_reached(d, ui, |d, ui| dense::rows(app, ctx, d, ui)));
                 enter |= accepted;
                 value_fields = fields;
                 d.sync_fillet_chain(&app.session);
@@ -8421,6 +8425,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         if let Some(size) = &sized {
             size.apply(ctx, resize, host.panel.width, host.panel.last_body_height(ctx), vp);
         }
+        d.keys.layer = response.as_ref().map(|r| r.response.layer_id);
         app.viewport.dialog_rect = response.filter(|_| painted).map(|r| r.response.rect);
         settle_bar_docked(ctx, by_bar, moved, app.viewport.dialog_rect);
         // A card along the bottom, or a raised one, stayed where it was, so where a drag let go of
@@ -8473,7 +8478,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if takes_full_height(&d.kind) && was != (app.viewport.dialog_rect, plate_window(&d)) {
         ctx.request_repaint();
     }
-    value_fields.extend(crate::ui_kit::canvas_value_fields(ctx));
+    let boxes = crate::ui_kit::canvas_value_fields(ctx);
+    d.keys.fields = value_fields.iter().map(|(id, _)| *id).collect();
+    d.keys.boxes = boxes.iter().map(|(id, _)| *id).collect();
+    value_fields.extend(boxes);
     // Without value boxes in the view (#9479), the keyboard the window's opening or a pick gives
     // the box goes to the form's value field, once the form has drawn one.
     if d.focus && !crate::canvas::boxes_shown(ctx) && !value_fields.is_empty() {
@@ -8505,7 +8513,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if d.restore_value_focus {
         ctx.request_repaint();
     } else {
-        d.value_focus = ctx.memory(|memory| memory.focused()).filter(|id| value_fields.iter().any(|(field, _)| field == id));
+        let focused = ctx.memory(|memory| memory.focused()).and_then(|id| value_fields.iter().find(|(field, _)| *field == id));
+        d.value_focus = focused.map(|(id, _)| *id);
+        d.keys.value_length = focused.map_or(0, |(_, length)| *length);
         // A value field clicked into: the pick field no longer waits.
         if d.value_focus.is_some() {
             d.awaiting_pick = false;

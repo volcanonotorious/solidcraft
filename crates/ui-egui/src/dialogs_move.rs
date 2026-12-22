@@ -1928,6 +1928,11 @@ fn fields(d: &Dialog) -> &'static [usize] {
     }
 }
 
+/// Whether Tab in the box in the view steps through several values of this dialog.
+pub(crate) fn box_steps_values(d: &Dialog) -> bool {
+    fields(d).len() > 1
+}
+
 /// Show the next (`step` 1) or previous (`step` -1) value in the box, round the type's values.
 pub fn step_value_field(d: &mut Dialog, step: i64) {
     let fields = fields(d);
