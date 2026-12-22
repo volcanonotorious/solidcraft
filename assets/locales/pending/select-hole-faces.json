@@ -1,0 +1,50 @@
+{
+  "en": {
+    "cmd.select.hole_faces": "Select Hole Faces",
+    "ui.holes_selected": "Holes selected: {count}",
+    "ui.select_all_holes": "Select All Holes",
+    "ui.select_holes_same_size": "Select Holes of This Size"
+  },
+  "ar": {
+    "cmd.select.hole_faces": "تحديد أوجه الثقب",
+    "ui.holes_selected": "الثقوب المحددة: {count}",
+    "ui.select_all_holes": "تحديد كل الثقوب",
+    "ui.select_holes_same_size": "تحديد الثقوب بهذا المقاس"
+  },
+  "de": {
+    "cmd.select.hole_faces": "Bohrungsflächen auswählen",
+    "ui.holes_selected": "Ausgewählte Bohrungen: {count}",
+    "ui.select_all_holes": "Alle Bohrungen auswählen",
+    "ui.select_holes_same_size": "Bohrungen dieser Größe auswählen"
+  },
+  "he": {
+    "cmd.select.hole_faces": "בחירת פאות החור",
+    "ui.holes_selected": "חורים שנבחרו: {count}",
+    "ui.select_all_holes": "בחירת כל החורים",
+    "ui.select_holes_same_size": "בחירת חורים בגודל זה"
+  },
+  "ja": {
+    "cmd.select.hole_faces": "穴の面を選択",
+    "ui.holes_selected": "選択した穴: {count}",
+    "ui.select_all_holes": "すべての穴を選択",
+    "ui.select_holes_same_size": "同じサイズの穴を選択"
+  },
+  "ko": {
+    "cmd.select.hole_faces": "구멍 면 선택",
+    "ui.holes_selected": "선택된 구멍: {count}",
+    "ui.select_all_holes": "모든 구멍 선택",
+    "ui.select_holes_same_size": "이 크기의 구멍 선택"
+  },
+  "vi": {
+    "cmd.select.hole_faces": "Chọn các mặt của lỗ",
+    "ui.holes_selected": "Số lỗ đã chọn: {count}",
+    "ui.select_all_holes": "Chọn tất cả lỗ",
+    "ui.select_holes_same_size": "Chọn các lỗ cùng kích thước"
+  },
+  "zh": {
+    "cmd.select.hole_faces": "选择孔的面",
+    "ui.holes_selected": "已选择的孔: {count}",
+    "ui.select_all_holes": "选择所有孔",
+    "ui.select_holes_same_size": "选择此尺寸的孔"
+  }
+}
