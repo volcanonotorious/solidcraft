@@ -231,6 +231,12 @@ fn select_every_nth(s: &mut Session, p: &Value) -> Result<Value> {
         Some(items) => items.iter().map(|item| selection_item(s, item.clone())).collect::<Result<Vec<Sel>>>()?,
         None => s.selected_items()?,
     };
+    // `select.set` checks the items kept; one that is dropped has to be there too.
+    let state = s.world_state()?;
+    let bodies: BTreeSet<&str> = state.bodies.iter().map(|b| b.name.as_str()).collect();
+    if let Some(missing) = items.iter().filter_map(Sel::body_name).find(|name| !bodies.contains(name)) {
+        return Err(bad(CMD, format!("no body `{missing}`")));
+    }
     let nth = every_nth(s, &items, &rule, request.reverse.unwrap_or(false))?;
     select_set(s, &json!({"items": nth.kept}))?;
     let result = SelectNthResult { selected: s.selection.len(), of: nth.of, order: nth.order, param_warnings: Vec::new() };
