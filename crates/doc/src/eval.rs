@@ -32156,7 +32156,8 @@ fn transferred_mirror_hole<'a>(doc: &Document, st: &'a ModelState, f: &Feature, 
 /// (a primitive's or a hole's, #1108, #2755), and the feature whose scope takes them when it names
 /// none. That is `f`, or `f` in `src`'s component for an untargeted join, cut or intersect where
 /// `f`'s component has no body for it (#12996), those `f`'s earlier copies made aside: a join's
-/// copies join that component's bodies, as the join did, not new bodies of `f` (#19451).
+/// copies join that component's bodies, as the join did, not new bodies of `f` (#19451). Copies of a
+/// Move that joins, cuts or intersects leave the bodies it copies alone, as it does (#24379).
 fn copy_targets<'a>(doc: &Document, st: &ModelState, f: &'a Feature, src: &Feature) -> (Operation, Vec<String>, std::borrow::Cow<'a, Feature>) {
     let (op, mut targets) = match &src.kind {
         // A Combine's copies change its target as the Combine did; a new body joins, as there.
@@ -32208,7 +32209,12 @@ fn copy_targets<'a>(doc: &Document, st: &ModelState, f: &'a Feature, src: &Featu
     };
     let own = copies_may_use_source_component(f, src, op, &targets) && !st.bodies.iter().any(|b| b.in_default_scope(f) && b.feature != f.id);
     let scope = if own { std::borrow::Cow::Owned(Feature { component: src.component, ..f.clone() }) } else { std::borrow::Cow::Borrowed(f) };
-    (op, targets, scope)
+    match move_bodies::others_than_copied(doc, st, src, &scope, &targets) {
+        // With no other body to join, each copy is a body of its own, as the source's are.
+        Some(others) if others.is_empty() && op == Operation::Join => (Operation::NewBody, targets, scope),
+        Some(others) if !others.is_empty() => (op, others, scope),
+        _ => (op, targets, scope),
+    }
 }
 
 fn copies_may_use_source_component(f: &Feature, src: &Feature, op: Operation, targets: &[String]) -> bool {

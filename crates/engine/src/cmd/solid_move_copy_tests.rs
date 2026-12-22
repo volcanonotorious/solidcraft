@@ -1033,17 +1033,37 @@ fn a_copy_of_a_placed_body_cuts_where_the_copy_is_shown() {
 #[test]
 fn a_pattern_repeats_a_copy_that_cuts() {
     let mut s = plate_and_pin();
-    let id = run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "cut"}))["feature"].clone();
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": ONTO_PLATE, "operation": "cut"}));
     // Two more holes, 25 and 50 mm along the plate.
-    run(&mut s, "solid.pattern.rectangular", json!({"features": [id], "dir1": [1, 0, 0], "count1": 3, "spacing1": 25}));
+    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Move1"], "dir1": [1, 0, 0], "count1": 3, "spacing1": 25}));
     assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 17000.0)]));
 }
 
 #[test]
 fn a_pattern_of_a_copy_that_cuts_leaves_the_copied_body_too() {
     let mut s = plate_and_pin();
-    let id = run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [12, -35, 0], "operation": "cut"}))["feature"].clone();
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [12, -35, 0], "operation": "cut"}));
     // The way back, 37 mm along (-12, 35): the second copy lands right where the pin itself stands.
-    run(&mut s, "solid.pattern.rectangular", json!({"features": [id], "dir1": [-12, 35, 0], "count1": 2, "spacing1": 37}));
+    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Move1"], "dir1": [-12, 35, 0], "count1": 2, "spacing1": 37}));
+    assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 19000.0)]));
+}
+
+#[test]
+fn a_pattern_of_a_copy_with_no_other_body_to_join_adds_bodies() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [5, 40, -10], "body_name": "Pin"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [20, 0, 0], "operation": "join"}));
+    // The second copy, 20 mm back, lands right where the pin itself stands and does not join it.
+    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Move1"], "dir1": [-1, 0, 0], "count1": 2, "spacing1": 20}));
+    let made: Vec<f64> = volumes(&s).into_iter().map(|(_, v)| v).collect();
+    assert_eq!(made, [3000.0; 3]);
+}
+
+#[test]
+fn a_mirror_of_a_copy_that_cuts_leaves_the_copied_body_too() {
+    let mut s = plate_and_pin();
+    run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [0, -35, 0], "operation": "cut"}));
+    // Halfway between the copy and the pin, so the mirror image lands right where the pin stands.
+    run(&mut s, "solid.mirror", json!({"features": ["Move1"], "plane": {"origin": [0, 27.5, 0], "normal": [0, 1, 0]}}));
     assert_eq!(volumes(&s), want(&[("Pin", 3000.0), ("Plate", 19000.0)]));
 }

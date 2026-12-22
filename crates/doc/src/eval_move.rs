@@ -84,6 +84,25 @@ pub(super) fn tools(
     Ok(made)
 }
 
+/// The solids a pattern's or mirror's copies of Move `src` change when neither names any: those of
+/// `scope` but the bodies `src` copies, which `src` leaves alone too. Nothing when bodies are named,
+/// when `src` only moves or copies, or when `scope` holds none of the bodies it copies.
+pub(super) fn others_than_copied(doc: &Document, st: &ModelState, src: &Feature, scope: &Feature, targets: &[String]) -> Option<Vec<String>> {
+    let FeatureKind::Move { bodies, body_features, operation, .. } = &src.kind else { return None };
+    let named: &[String] = if targets.is_empty() { &scope.participants } else { targets };
+    if operation.is_new_body() || !matches!(named, [] | [_]) || named.first().is_some_and(|t| t != "*") {
+        return None;
+    }
+    let copied = resolve_body_inputs(doc, st, src, bodies, body_features, &mut None).unwrap_or_else(|_| bodies.clone());
+    let spared = |name: &String| copied.iter().any(|b| b.0 == *name);
+    let (_, all) = boolean_scope(st, scope, targets);
+    if !all.iter().any(spared) {
+        return None;
+    }
+    let solid = |name: &String| st.body(name).is_some_and(|b| !b.body.is_mesh() && b.is_closed());
+    Some(all.into_iter().filter(|name| !spared(name) && solid(name)).collect())
+}
+
 /// Move `f`'s bodies in place, or place its copies: as new bodies of `st`, or in `tools` when
 /// they are to change other bodies.
 fn place(
