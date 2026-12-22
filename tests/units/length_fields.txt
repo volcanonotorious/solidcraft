@@ -754,6 +754,7 @@ sheet.flange .corner_relief LengthExpr
 sheet.flange .corners[]<FlangeCornerParams>.gap LengthExpr
 sheet.flange .corners[]<FlangeCornerParams>.overlap LengthExpr
 sheet.flange .distance LengthExpr
+sheet.flange .distance2 LengthExpr
 sheet.flange .edges<FlangeEdges>[] Point3
 sheet.flange .edges<FlangeEdges>[].height LengthExpr
 sheet.flange .edges<FlangeEdges>[].point Point3
