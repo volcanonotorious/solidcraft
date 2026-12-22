@@ -309,8 +309,8 @@ fn a_two_sided_contour_flange_is_made_and_edited_in_the_dialog() {
     h.frames(3);
     assert!(crate::scenario::handle_at("dialog:Distance 2").is_none(), "One Side has one distance");
 
-    crate::test_support::click(&mut h, "dialog:Direction");
-    crate::test_support::click(&mut h, "dialog:Direction:Two Sides");
+    crate::test_support::click(&mut h, "dialog:ui.direction");
+    crate::test_support::click(&mut h, "dialog:ui.direction:ui.two_sides");
     assert!(crate::scenario::handle_at("dialog:Distance 2").is_some(), "Two Sides shows Distance 2");
     let Some(Kind::Sheet(Sm::Flange { direction, distance2, .. })) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("flange dialog") };
     assert_eq!(*direction, CONTOUR_TWO_SIDES);
