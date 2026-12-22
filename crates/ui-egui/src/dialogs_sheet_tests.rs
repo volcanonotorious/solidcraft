@@ -317,8 +317,8 @@ fn a_two_sided_contour_flange_is_made_and_edited_in_the_dialog() {
     distances[1] = "7 mm".into();
     let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
     assert_eq!((&commands[0].1["params"]["distance2"], &commands[0].1["params"]["symmetric"]), (&json!("7 mm"), &json!(false)));
-    h.app.dialog = None;
-    run_all(&mut h.app, commands);
+    crate::test_support::click(&mut h, "dialog:ok");
+    assert!(h.app.dialog.is_none(), "OK applies the window");
     let body = h.app.session.model.state().bodies.last().map(|b| b.body.clone()).unwrap();
     let bounds = solidcraft_engine::kernel::measure(&body).unwrap().bbox;
     assert!((bounds.min.y + 7.0).abs() < 1e-9 && (bounds.max.y - 20.0).abs() < 1e-9, "{bounds:?}");
