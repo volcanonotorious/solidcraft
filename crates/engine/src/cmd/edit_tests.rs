@@ -7177,5 +7177,5 @@ fn select_hole_faces_takes_whole_holes() {
         assert!(s.execute("select.hole_faces", &params).is_err(), "{params}");
         assert_eq!(s.selection, selected, "{params}");
     }
-    assert!(!super::hole_faces::selected_face_in_hole(&s));
+    assert!(!crate::cmd::hole_faces::selected_face_in_hole(&s));
 }

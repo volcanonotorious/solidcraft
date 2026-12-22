@@ -13,7 +13,7 @@ use super::edit::{MAX_SELECTION, select_set};
 use crate::params::bad;
 use crate::schema::hole_faces::{HoleFacesParams, HoleFacesResult, SelectedHole, WhichHoles};
 use crate::schema::model_select::Range;
-use crate::schema::{TypedContract, output_schema_for, reply};
+use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Sel, Session};
 
 const CMD: &str = "select.hole_faces";
@@ -89,7 +89,7 @@ fn hole_faces(s: &mut Session, p: &Value) -> Result<Value> {
         .collect();
     let set = select_set(s, &json!({"items": items, "add": add}))?;
     let selected = set.get("selected").and_then(Value::as_u64).unwrap_or_default() as usize;
-    reply(CMD, HoleFacesResult { selected, holes: found, param_warnings: Vec::new() })
+    serde_json::to_value(HoleFacesResult { selected, holes: found, param_warnings: Vec::new() }).map_err(|e| bad(CMD, e.to_string()))
 }
 
 /// The bodies to look in, each with the faces picked on it: the call's, else the selection's. With
