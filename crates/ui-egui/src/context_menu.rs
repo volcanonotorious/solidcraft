@@ -1548,6 +1548,15 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
     // Faces, edges or bodies selected: the others of their kind can be selected instead (#18107).
     if has(|s| matches!(s, Sel::Face { .. } | Sel::Edge { .. } | Sel::Body { .. })) {
         v.push(cmd(app, "select.invert", "Invert Selection"));
+        // Faces or edges take in their neighbours, or lose their outer ring (#18106). One item
+        // alone has no ring round it to lose.
+        let regions = sel.iter().filter(|s| matches!(s, Sel::Face { .. } | Sel::Edge { .. })).count();
+        if regions > 0 {
+            v.push(cmd(app, "select.grow", "Grow Selection"));
+        }
+        if regions > 1 {
+            v.push(cmd(app, "select.shrink", "Shrink Selection"));
+        }
         v.push(Item::sep());
     }
     if let Some(sketch) = sketch.filter(|_| !solid) {
@@ -4702,6 +4711,30 @@ mod tests {
         let faces: Vec<usize> =
             h.app.session.selection.iter().filter_map(|s| if let Sel::Face { index, .. } = s { Some(*index) } else { None }).collect();
         assert_eq!(faces, [1, 2, 3, 4, 5]);
+    }
+
+    /// #18106: with a face or an edge selected, the view's menu offers Grow Selection, and Shrink
+    /// Selection once there is more than one; running them steps out to the neighbours and back.
+    #[test]
+    fn the_view_menu_grows_and_shrinks_a_selection() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length":10,"width":10,"height":10,"body_name":"A"})).unwrap();
+        let find = |h: &crate::scenario::Harness, id: &str| items(&h.app, &Target::Viewport).into_iter().find(|i| i.id == id);
+        h.app.run("select.set", json!({"items":[{"type":"body","name":"A"}]})).unwrap();
+        assert!(find(&h, "select.grow").is_none() && find(&h, "select.shrink").is_none(), "a body has no neighbours");
+        // A face meets four others; an edge meets two at each end.
+        for kind in ["face", "edge"] {
+            h.app.run("select.set", json!({"items":[{"type":kind,"body":"A","index":0}]})).unwrap();
+            let picked = h.app.session.selection.clone();
+            assert!(find(&h, "select.shrink").is_none(), "one {kind} has no ring round it");
+            let grow = find(&h, "select.grow").expect("a face or an edge offers Grow Selection");
+            assert!(grow.enabled);
+            run_item(&mut h.app, &grow, egui::pos2(0.0, 0.0));
+            assert_eq!(h.app.session.selection.len(), 5, "{kind}");
+            let shrink = find(&h, "select.shrink").expect("several offer Shrink Selection");
+            run_item(&mut h.app, &shrink, egui::pos2(0.0, 0.0));
+            assert_eq!(h.app.session.selection, picked, "{kind}");
+        }
     }
 
     /// #20660: a point's distance from a construction line offers Toggle Radius / Diameter; the

@@ -184,6 +184,15 @@ Click to select, Shift or Ctrl to add (Preferences › Selection), drag for a wi
 box. While sketching, Ctrl/Cmd or Alt/Option suppress auto-snap by default; Shift prefers a
 midpoint; the pointer also snaps to where two curves cross.
 
+### Grow and shrink a selection
+
+With faces or edges selected, right-click › **Grow Selection** adds their neighbours: every face
+that shares an edge with a selected face, or every edge that meets a selected edge at its end.
+Run it again to go one step further, from a pocket's floor to its walls, then to the face around
+the pocket. **Shrink Selection** takes the outer ring off again: the faces or edges next to one that
+isn't selected. It never leaves you with nothing selected. Neither has a key of its own; give
+them one in File › Keyboard Shortcuts. A script can take several steps at once with `steps`.
+
 ### Select Other
 
 To reach something under something else (two lines drawn on top of each other, coincident points,
