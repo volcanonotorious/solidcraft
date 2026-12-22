@@ -944,6 +944,7 @@ mod tests {
             description: "d".into(),
             preprocessor_version: "p".into(),
             originating_system: "s".into(),
+            length_unit: LengthUnit::Millimetre,
         };
         let text = solidcore_bodies(&[("Block", &bx)], &header).unwrap();
         assert!(text.contains("FILE_DESCRIPTION(('d'),'2;1');\nFILE_NAME('f.step','2026-11-12T00:00:00',('a'),('o'),'p','s','');\n"), "{text}");
