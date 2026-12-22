@@ -1428,23 +1428,25 @@ pub(crate) fn flange_fields(app: &mut SolveApp, k: &mut Sm, inputs: &[SelInput],
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         if *ty == 2 {
             fields.push(Field::expr("sm_flange_distance", "Distance", distance, "").with_quantity(Quantity::Length));
-            if *direction == CONTOUR_TWO_SIDES {
-                fields.push(Field::expr("sm_flange_distance2", "Distance 2", distance2, "").with_quantity(Quantity::Length));
-            }
         }
         fields.push(Field::choice("sm_rule", "Rule", rule, &names));
         fields.push(Field::accessory("sheet_flange_rule_values", Accessory::BelowNote { label: "Rule", text: tr!("ui.sheet_flange_rule_values") }));
         if *ty == 2 {
-            fields.push(Field::options(
-                "sheet_contour_options",
-                vec![
-                    Field::choice("sm_contour_orientation", "ui.orientation", orientation, &CONTOUR_ORIENTATIONS),
-                    Field::choice("sm_contour_direction", "ui.direction", direction, &CONTOUR_DIRECTIONS),
-                    Field::expr("sm_contour_radius", "Bend Radius", radius, from_rule).with_quantity(Quantity::Length),
-                    Field::toggle("sm_contour_flip", "Flip", flip),
-                    Field::toggle("sm_contour_other_side", "Other side", reverse),
-                ],
-            ));
+            let two_sides = *direction == CONTOUR_TWO_SIDES;
+            let mut options = vec![
+                Field::choice("sm_contour_orientation", "ui.orientation", orientation, &CONTOUR_ORIENTATIONS),
+                Field::choice("sm_contour_direction", "ui.direction", direction, &CONTOUR_DIRECTIONS),
+            ];
+            // Under the choice that asks for it: beside Distance it could appear scrolled out of view.
+            if two_sides {
+                options.push(Field::expr("sm_contour_distance2", "Distance 2", distance2, "").with_quantity(Quantity::Length));
+            }
+            options.extend([
+                Field::expr("sm_contour_radius", "Bend Radius", radius, from_rule).with_quantity(Quantity::Length),
+                Field::toggle("sm_contour_flip", "Flip", flip),
+                Field::toggle("sm_contour_other_side", "Other side", reverse),
+            ]);
+            fields.push(Field::options("sheet_contour_options", options));
         } else {
             fields.push(Field::options("sheet_options", vec![Field::toggle("sm_flange_flip", "Flip", flip)]));
         }
