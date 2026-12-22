@@ -133,6 +133,21 @@ pub fn find_for_drag(
     find_inner(sk, Some(dragged_entity), Some(cursor), delta, moving, exclude, mm_px)
 }
 
+/// The drag's snap while Lock Snap Target is on (`crate::snap_lock`): the point that snapped stays
+/// on the same point or midpoint, or slides on the same curve, wherever the cursor goes. `None`
+/// when the last frame snapped to nothing the lock keeps.
+pub(crate) fn find_locked(sk: &Sketch, moving: &[(usize, Vec2)]) -> Option<Snap> {
+    let snap = current()?;
+    let (_, p) = moving.iter().copied().find(|(i, _)| sk.points.get(*i).is_some_and(|q| q.id == snap.point))?;
+    let at = match &snap.target {
+        Target::Point(id) => sk.point(sk.resolve_point(id)?)?,
+        Target::Mid(_) => snap.at,
+        Target::On(id) => crate::sketch_tools::nearest_on_curve(sk, sk.curve_index(id)?, p)?.1,
+        Target::Tangent { .. } | Target::Align => return None,
+    };
+    keep(Some(Snap { at, offset: at - p, ..snap }))
+}
+
 fn already_coincident(sk: &Sketch, mi: usize, ti: usize) -> bool {
     mi == ti
         || sk

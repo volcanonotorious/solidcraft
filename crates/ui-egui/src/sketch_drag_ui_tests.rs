@@ -802,3 +802,33 @@ fn horizontal_vertical_accepts_spline_tangent_handles_from_viewport_and_preselec
         assert!(sk.curves.iter().all(|c| c.spline_handle_of.is_none()), "undo restores preview-only spline");
     }
 }
+
+/// Lock Snap Target held while a sketch point is dragged: once it snapped onto a line it slides on
+/// that line, and letting go there keeps it on the line.
+#[test]
+fn a_held_lock_key_keeps_a_dragged_point_on_the_line_it_snapped_to() {
+    let mut h = Harness::new();
+    run(&mut h, "sketch.create", json!({"plane": "XY"}));
+    run(&mut h, "sketch.line", json!({"points": [[0, 0], [40, 0]]}));
+    run(&mut h, "sketch.line", json!({"points": [[5, 20], [10, 10]]}));
+    h.settle();
+    let key = |h: &mut Harness, pressed: bool| h.step(&json!({"key": "F4", "pressed": pressed})).unwrap();
+    let (a, on, away) = (screen(&mut h, 10.0, 10.0), screen(&mut h, 12.0, 0.2), screen(&mut h, 27.0, 9.0));
+    let mut path = vec![a];
+    path.extend(steps(a, on, 8));
+    press_and_move(&mut h, &path);
+    assert!(point(&h, "l2.end").y.abs() < 1e-6, "snapped: {:?}", point(&h, "l2.end"));
+    key(&mut h, true);
+    h.app.synthetic.extend(steps(on, away, 4).into_iter().map(egui::Event::PointerMoved));
+    while !h.app.synthetic.is_empty() {
+        h.frame();
+    }
+    h.frames(2);
+    let at = point(&h, "l2.end");
+    assert!(at.y.abs() < 1e-6 && (at.x - 27.0).abs() < 0.3, "slides on the line: {at:?}");
+    release(&mut h, away);
+    key(&mut h, false);
+    let st = crate::open_meshing::session_world(&h.app.session);
+    let sk = &st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+    assert!(sk.constraints.iter().any(|c| matches!(c.kind, ConstraintKind::PointOnCurve { .. })), "{:?}", sk.constraints);
+}

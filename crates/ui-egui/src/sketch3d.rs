@@ -322,10 +322,100 @@ fn seg_ray_closest(a: Vec3, b: Vec3, o: Vec3, d: Vec3) -> Vec3 {
     a + u * s
 }
 
-/// The point the tool of `cmd` takes under the cursor: [`point_at`], but where that snaps to
+/// What Lock Snap Target (`crate::snap_lock`) keeps a point placed in 3D on.
+enum Held {
+    /// A point: exactly there.
+    Point,
+    /// An edge or a face: anywhere on it.
+    Item(Hit),
+    /// The line through this last point along the axis with this label.
+    Axis(Vec3, &'static str),
+}
+
+thread_local! {
+    /// The locked target of the 3D drawing tools, and the point last taken on it with its label.
+    static LOCK: RefCell<Option<(Held, (Vec3, &'static str))>> = const { RefCell::new(None) };
+}
+
+/// Forget the locked target.
+pub(crate) fn release_lock() {
+    LOCK.with(|l| *l.borrow_mut() = None);
+}
+
+/// Whether the 3D drawing tools have a locked target.
+pub(crate) fn locked() -> bool {
+    LOCK.with(|l| l.borrow().is_some())
+}
+
+/// The point the locked target takes under the cursor; `None` with nothing locked.
+fn locked_point(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<(Vec3, &'static str)> {
+    let (held, last) = LOCK.with(|l| l.borrow_mut().take())?;
+    let (held, at) = match held {
+        Held::Point => (Held::Point, None),
+        Held::Item(item) => {
+            let item = match item {
+                Hit::Face { .. } => crate::snap_lock::on_item(app, proj, pos, &item, &[]),
+                other => other,
+            };
+            let at = match &item {
+                Hit::Edge { body, index, .. } => edge_point(app, body, *index, proj.ray(pos)),
+                Hit::Face { point, .. } => Some(*point),
+                _ => None,
+            };
+            (Held::Item(item), at)
+        }
+        Held::Axis(from, label) => {
+            // A click placed a point: the axis ran through the one before it.
+            if chain().last() != Some(&from) {
+                return None;
+            }
+            let (o, d) = proj.ray(pos);
+            let at = axis_dir(app, label).and_then(|axis| cad_geom::vec_geom::axis_line_nearest_ray(from, axis, o, d, AXIS_END_ON, AXIS_SPAN));
+            (Held::Axis(from, label), at)
+        }
+    };
+    let now = (at.unwrap_or(last.0), last.1);
+    LOCK.with(|l| *l.borrow_mut() = Some((held, now)));
+    Some(now)
+}
+
+/// Keep the target `found` was snapped to, unless that is only the drawing plane.
+fn lock(app: &SolveApp, proj: &Proj, pos: Pos2, found: (Vec3, &'static str)) {
+    let item = |on: fn(&Hit) -> bool| pick_3d(app, proj, pos).into_iter().find(on).map(Held::Item);
+    let held = match found.1 {
+        "Plane" => None,
+        "Edge" => item(|h| matches!(h, Hit::Edge { .. })),
+        "Face" => item(|h| matches!(h, Hit::Face { .. })),
+        axis if axis_dir(app, axis).is_some() => chain().last().map(|from| Held::Axis(*from, axis)),
+        _ => Some(Held::Point),
+    };
+    LOCK.with(|l| *l.borrow_mut() = held.map(|h| (h, found)));
+}
+
+/// The point the tool of `cmd` takes under the cursor: the locked snap target's, else the nearest
+/// one's, which a lock that is on then keeps.
+fn tool_point(app: &SolveApp, cmd: &str, proj: &Proj, pos: Pos2) -> Option<(Vec3, &'static str)> {
+    if !crate::snap_lock::on(app) {
+        return nearest_tool_point(app, cmd, proj, pos);
+    }
+    if let Some(at) = locked_point(app, proj, pos) {
+        return Some(at);
+    }
+    let found = nearest_tool_point(app, cmd, proj, pos)?;
+    lock(app, proj, pos, found);
+    Some(found)
+}
+
+/// The point the hover shows, for tests.
+#[cfg(test)]
+pub(crate) fn hovered() -> Option<(Vec3, &'static str)> {
+    HOVER.with(|h| *h.borrow())
+}
+
+/// The nearest point the tool of `cmd` takes under the cursor: [`point_at`], but where that snaps to
 /// nothing the 3D Line tool takes the point of its drawing plane, which passes through the last
 /// point taken (the sketch origin before the first).
-fn tool_point(app: &SolveApp, cmd: &str, proj: &Proj, pos: Pos2) -> Option<(Vec3, &'static str)> {
+fn nearest_tool_point(app: &SolveApp, cmd: &str, proj: &Proj, pos: Pos2) -> Option<(Vec3, &'static str)> {
     let snapped = point_at(app, proj, pos);
     // A point, a vertex or an edge under the cursor comes first; then an axis through the last
     // point; then a face or the drawing plane.
@@ -391,6 +481,14 @@ fn axis_point(app: &SolveApp, proj: &Proj, pos: Pos2, last: Vec3) -> Option<(Vec
         .map(|(_, p, label)| (p, label))
 }
 
+/// The point of a body's edge nearest the ray `(o, d)`.
+fn edge_point(app: &SolveApp, body: &str, index: usize, (o, d): (Vec3, Vec3)) -> Option<Vec3> {
+    let ws = crate::open_meshing::session_world(&app.session);
+    let m = ws.body(body)?.mesh();
+    let e = m.edges.get(index)?;
+    e.windows(2).map(|w| seg_ray_closest(w[0], w[1], o, d)).min_by(|p, q| (*p - o).cross(d).len().total_cmp(&(*q - o).cross(d).len()))
+}
+
 /// The 3D point under the cursor and what it snapped to: a drawn 3D point, a model vertex, a
 /// point on a model edge or face, a sketch point, or the sketch plane.
 pub fn point_at(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<(Vec3, &'static str)> {
@@ -418,14 +516,7 @@ pub fn point_at(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<(Vec3, &'stati
             Hit::Vertex { point, .. } => return Some((point, "Vertex")),
             Hit::PointCloudPoint { point, .. } => return Some((point, "Cloud")),
             Hit::Edge { body, index, .. } => {
-                let ws = crate::open_meshing::session_world(&app.session);
-                let m = ws.body(&body)?.mesh();
-                let e = m.edges.get(index)?;
-                let best = e
-                    .windows(2)
-                    .map(|w| seg_ray_closest(w[0], w[1], o, d))
-                    .min_by(|p, q| (*p - o).cross(d).len().total_cmp(&(*q - o).cross(d).len()))?;
-                return Some((best, "Edge"));
+                return edge_point(app, &body, index, (o, d)).map(|at| (at, "Edge"));
             }
             Hit::Face { point, .. } => return Some((point, "Face")),
             _ => {}

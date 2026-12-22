@@ -95,6 +95,14 @@ pub struct Points {
     pub target_names: Vec<(String, usize)>,
 }
 
+impl Points {
+    /// The unit normal of the other parts' flat face `name`.
+    pub(crate) fn target_normal(&self, name: &(String, usize)) -> Option<Vec3> {
+        let at = self.target_names.iter().position(|n| n == name)?;
+        self.target_faces.get(at)?.plane.normal().normalized()
+    }
+}
+
 /// A face snap found for one frame: the move that puts the dragged part's face flush on the other
 /// part's, and the two faces (body, index), lit while the drag lasts.
 #[derive(Clone, Debug, PartialEq)]

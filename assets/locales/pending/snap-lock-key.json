@@ -1,0 +1,26 @@
+{
+  "en": {
+    "cmd.view_snap_lock": "Lock Snap Target"
+  },
+  "ar": {
+    "cmd.view_snap_lock": "قفل هدف الالتقاط"
+  },
+  "de": {
+    "cmd.view_snap_lock": "Fangziel sperren"
+  },
+  "he": {
+    "cmd.view_snap_lock": "נעילת יעד ההצמדה"
+  },
+  "ja": {
+    "cmd.view_snap_lock": "スナップ先を固定"
+  },
+  "ko": {
+    "cmd.view_snap_lock": "스냅 대상 잠금"
+  },
+  "vi": {
+    "cmd.view_snap_lock": "Khóa mục tiêu bắt điểm"
+  },
+  "zh": {
+    "cmd.view_snap_lock": "锁定捕捉目标"
+  }
+}

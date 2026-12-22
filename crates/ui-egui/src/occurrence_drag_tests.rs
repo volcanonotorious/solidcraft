@@ -912,3 +912,42 @@ fn surface_types_switched_on_mid_drag_ends_the_layer_drawn_in_the_old_colours() 
     assert_ne!(h.app.viewport.drag_layer_for_test(), layer, "the layer built before Surface Types was switched on is not drawn on");
     release(&mut h, c);
 }
+
+/// Lock Snap Target held during a drag in Assemble mode: a part that snapped to a point stays on
+/// it wherever the pointer goes, in the drag's one undo step, until the key is let go.
+#[test]
+fn a_held_lock_key_keeps_a_dragged_part_on_its_snap() {
+    let (mut h, _, free) = two_parts();
+    let undo = h.app.session.undo.len();
+    let snapped = Vec3::new(-25.0, -5.0, 0.0);
+    let (a, b) = (screen(&mut h, Vec3::new(25.0, 5.0, 10.0)), screen(&mut h, Vec3::new(0.3, 0.3, 10.0)));
+    let away = screen(&mut h, Vec3::new(-30.0, 30.0, 10.0));
+    press_and_move(&mut h, a, b, Default::default());
+    assert!(origin(&h, &[free]).dist(snapped) < 1e-6);
+    key(&mut h, egui::Key::F4, true);
+    h.app.synthetic.push(egui::Event::PointerMoved(away));
+    play(&mut h);
+    assert!(origin(&h, &[free]).dist(snapped) < 1e-6, "locked: {:?}", origin(&h, &[free]));
+    key(&mut h, egui::Key::F4, false);
+    h.app.synthetic.push(egui::Event::PointerMoved(away));
+    play(&mut h);
+    assert!(origin(&h, &[free]).dist(snapped) > 20.0, "let go: {:?}", origin(&h, &[free]));
+    release(&mut h, away);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+}
+
+/// Held on a flush face, the part slides on that face: pulled away from it, only the sideways
+/// part of the move is taken.
+#[test]
+fn a_held_lock_key_slides_a_dragged_part_on_the_face_it_is_flush_on() {
+    let (mut h, free) = cube_over_base();
+    let (a, b) = (screen(&mut h, Vec3::new(7.0, 0.0, 17.0)), screen(&mut h, Vec3::new(8.0, 0.0, 15.5)));
+    let away = screen(&mut h, Vec3::new(20.0, 0.0, 30.0));
+    press_and_move(&mut h, a, b, Default::default());
+    key(&mut h, egui::Key::F4, true);
+    h.app.synthetic.push(egui::Event::PointerMoved(away));
+    play(&mut h);
+    let moved = origin(&h, &[free]);
+    assert!((moved.z + 2.0).abs() < 1e-9 && (moved.x - 13.0).abs() < 0.5, "still flush, moved along: {moved:?}");
+    release(&mut h, away);
+}

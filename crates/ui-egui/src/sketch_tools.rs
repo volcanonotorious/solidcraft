@@ -144,6 +144,10 @@ thread_local! {
     static TRIM_LAST: Cell<Option<Pos2>> = const { Cell::new(None) };
 }
 
+/// Lock Snap Target's part of the drawing snaps.
+#[path = "sketch_snap_lock.rs"]
+pub(crate) mod snap_lock;
+
 /// Screen distance the pointer moves before a Trim drag's path takes another point.
 const TRIM_STEP_PX: f32 = 4.0;
 
@@ -701,6 +705,29 @@ fn nearest_on_polyline(poly: &[Vec2], p: Vec2) -> Option<Vec2> {
         .min_by(|x, y| x.dist(p).total_cmp(&y.dist(p)))
 }
 
+/// How far `p` is from curve `i` of the sketch, and the curve's point nearest it.
+pub(crate) fn nearest_on_curve(sk: &solidcraft_engine::sketch::Sketch, i: usize, p: Vec2) -> Option<(f64, Vec2)> {
+    match sk.shape(i) {
+        Some(sh) => Some((sh.dist(p), sh.project(p))),
+        None if sk.curves.get(i)?.kind.is_freeform() => nearest_on_polyline(&sk.polyline(i), p).map(|q| (q.dist(p), q)),
+        None => None,
+    }
+}
+
+/// The free coordinate of a point that lines up with something on the other axis. It still follows
+/// the grid: on a drawn crossing when the lined-up coordinate `fixed` is on one (the crossing has
+/// to run through it), and on the drawn step otherwise. The lattice is that step (#7114). With Snap
+/// off (Sketch Palette) the grid holds the point as before.
+fn grid_coordinate(app: &SolveApp, sk: &solidcraft_engine::sketch::Sketch, free: f64, fixed: f64) -> f64 {
+    let grid_ctx = crate::prefs::grid_draw_context(&app.preferences, &app.session.doc.units, 0.0);
+    let (minor, fine) = solidcraft_engine::view::sketch_grid_step_with(app.cam.half_height(), grid_ctx);
+    if sk.view.no_snap || !app.preferences.sketch_snap_to_visible_grid {
+        solidcraft_engine::view::sketch_grid_lattice_axis(free, fine)
+    } else {
+        solidcraft_engine::view::sketch_grid_free(free, fixed, minor, fine)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum SnapTarget {
     Curve(String),
@@ -850,6 +877,9 @@ pub(crate) fn clear_snap() {
 /// The snap badge of a point-cloud sample (#14352); painted as `sketch.cloud_snap_badge`.
 pub(crate) const CLOUD_SNAP_BADGE: &str = "Scan";
 
+/// The badge of a locked snap target (`snap_lock`): painted as a padlock.
+pub(crate) const LOCK_BADGE: &str = "Lock";
+
 /// The point-cloud sample the last drawing snap took (#14352), if it took one.
 pub(crate) fn cloud_snap() -> Option<solidcraft_engine::point_cloud_pick::SketchProjection> {
     CLOUD_SNAP.with(Cell::get)
@@ -890,6 +920,16 @@ fn tool_state(t: &Tool) -> (Vec<Vec2>, bool, bool) {
     (t.pts.iter().map(|p| p.0).collect(), t.cmd == "sketch.line", t.cmd == "sketch.arc.three_point")
 }
 
+/// The running tool's points and kind (a click takes the tool out of the app while it runs, so it
+/// is the clicked tool's: a rectangle's click takes no Line tool inference its hover didn't). With
+/// no tool, none: a tool that has ended leaves nothing for a later paste or pick (#29526).
+fn running_tool(app: &SolveApp) -> (Vec<Vec2>, bool, bool) {
+    match app.tool.as_ref() {
+        Some(t) => tool_state(t),
+        None => TOOL.with(|c| c.borrow().clone()).unwrap_or_default(),
+    }
+}
+
 /// Run a tool's click: while it runs the tool is out of the app, and [`refine_snap`] takes the
 /// clicked tool's points from here. Outside it, no tool means no points (#29526).
 pub(crate) fn with_clicked_tool<R>(app: &mut SolveApp, f: impl FnOnce(&mut SolveApp) -> R) -> R {
@@ -916,13 +956,7 @@ pub fn refine_snap(
     let (a, b) = (proj.to_screen(plane.to_world(lp))?, proj.to_screen(plane.to_world(lp + Vec2::X))?);
     let px = 1.0 / (a.distance(b) as f64).max(1e-9);
     let tol = 7.0 * px;
-    // The tool's points and kind (a click takes the tool out of the app while it runs, so it is
-    // the clicked tool's: a rectangle's click takes no Line tool inference its hover didn't). With
-    // no tool, none: a tool that has ended leaves nothing for a later paste or pick (#29526).
-    let (own, line_tool, arc_tool) = match app.tool.as_ref() {
-        Some(t) => tool_state(t),
-        None => TOOL.with(|c| c.borrow().clone()).unwrap_or_default(),
-    };
+    let (own, line_tool, arc_tool) = running_tool(app);
     // The 3-Point Arc takes none of them, on hover or on click, when its tangent snap is on (#20719).
     let arc_snap = arc_tool && app.preferences.sketch_arc_tangent_snap;
     let line_tool = line_tool && !arc_snap;
@@ -1130,31 +1164,12 @@ pub fn refine_snap(
     }
 
     // 2. Non-locked candidates: curve "On", Line-tool H/V or directional inference, and point alignment.
-    // The free coordinate still follows the grid: on a drawn crossing when the lined-up coordinate
-    // is on one, and on the drawn step otherwise. The lattice is that step (#7114).
-    let grid_ctx = crate::prefs::grid_draw_context(&app.preferences, &app.session.doc.units, 0.0);
-    let (minor, fine) = solidcraft_engine::view::sketch_grid_step_with(app.cam.half_height(), grid_ctx);
-    // `fixed` is the coordinate the point lines up with, on the other axis: the crossing has to
-    // run through it. With Snap off (Sketch Palette) the grid holds the point as before.
-    let g = |free: f64, fixed: f64| {
-        if sk.view.no_snap || !app.preferences.sketch_snap_to_visible_grid {
-            solidcraft_engine::view::sketch_grid_lattice_axis(free, fine)
-        } else {
-            solidcraft_engine::view::sketch_grid_free(free, fixed, minor, fine)
-        }
-    };
+    let g = |free: f64, fixed: f64| grid_coordinate(app, sk, free, fixed);
 
     let mut best_on: Option<(f64, usize, String, Vec2)> = None;
     if !mid_only {
         for (i, c) in sk.curves.iter().enumerate() {
-            let (d, q) = match sk.shape(i) {
-                Some(sh) => (sh.dist(lp), sh.project(lp)),
-                None if c.kind.is_freeform() => {
-                    let Some(q) = nearest_on_polyline(&sk.polyline(i), lp) else { continue };
-                    (q.dist(lp), q)
-                }
-                None => continue,
-            };
+            let Some((d, q)) = nearest_on_curve(sk, i, lp) else { continue };
             if d < tol * 0.8 && best_on.as_ref().is_none_or(|x| d < x.0) {
                 best_on = Some((d, i, c.id.clone(), q));
             }
@@ -1997,7 +2012,7 @@ fn closed_loop_min_points(tool: &Tool) -> Option<usize> {
 /// A click with an extra tool.
 pub fn periodic_start_snap(app: &SolveApp, tool: &Tool, proj: &Proj, pos: Pos2) -> Option<Vec2> {
     let least = closed_loop_min_points(tool)?;
-    if tool.pts.len() < least || crate::drag_snap::suppressed() {
+    if tool.pts.len() < least || crate::drag_snap::suppressed() || snap_lock::locked() {
         return None;
     }
     let first = tool.pts.first()?.0;
@@ -3814,6 +3829,9 @@ fn paint_badge_row(
             if icon.is_some() {
                 return (String::new(), icon, glyph);
             }
+            if label == LOCK_BADGE {
+                return (label.to_string(), None, glyph);
+            }
             // A word on a badge is said in the app's language; a symbol ("+") is not a word.
             let text = if label == CLOUD_SNAP_BADGE { tr!(app, "sketch.cloud_snap_badge").to_string() } else { label.to_string() };
             let text_w = painter.layout_no_wrap(text.clone(), font.clone(), tk.accent).size().x + 6.0 * scale;
@@ -3832,6 +3850,7 @@ fn paint_badge_row(
         painter.rect_stroke(badge, rounding, Stroke::new(1.0, tk.accent), egui::StrokeKind::Inside);
         match icon {
             Some(icon) => crate::icons::paint_accented(painter, badge.shrink(2.0 * scale), icon, None, 1.0),
+            None if label == LOCK_BADGE => crate::ui_kit::icons::glyphs::badge(painter, badge.shrink(3.0 * scale), "lock", tk.accent),
             None => {
                 painter.text(badge.center(), egui::Align2::CENTER_CENTER, label, font.clone(), tk.accent);
             }
@@ -3892,7 +3911,11 @@ fn snap_hint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     if let Some(cloud) = cloud_snap().filter(|c| snap.labels.contains(&CLOUD_SNAP_BADGE) && c.local.dist(snap.at) < 1e-9) {
         paint_cloud_snap(app, painter, proj, sp, &cloud);
     }
-    paint_snap_badges(app, painter, proj.rect, sp, &snap.labels, true);
+    let mut labels = snap.labels;
+    if snap_lock::locked() {
+        labels.push(LOCK_BADGE);
+    }
+    paint_snap_badges(app, painter, proj.rect, sp, &labels, true);
 }
 
 /// The point-cloud snap's feedback (#14352): the measured sample in 3D, a dashed line from it

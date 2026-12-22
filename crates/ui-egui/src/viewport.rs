@@ -551,6 +551,8 @@ pub struct ViewportState {
     /// Every point woken while this dialog is open, with the item that woke it, so a pick can
     /// be saved as the snap point it is after other points have woken (`snap_wake::snapped`).
     pub snapped: Vec<(Sel, solidcraft_engine::snap::SnapPoint)>,
+    /// The snap target a held key keeps (`snap_lock`).
+    pub(crate) snap_lock: crate::snap_lock::State,
     pub mouse: Option<Pos2>,
     /// The live pointer while a camera drag is captured, including outside the viewport. Unlike
     /// `mouse` (cleared when the pointer leaves), this stays valid for arcball projection, where
@@ -9347,6 +9349,10 @@ pub(crate) const JOINT_EDGE_REACH: f32 = 3.0;
 /// What lights up under the pointer while a tool runs: the nearest hit its click takes.
 fn tool_hover(app: &SolveApp, hits: &[Hit]) -> Option<Hit> {
     let cmd = app.tool.as_ref()?.cmd;
+    // A locked snap target lights itself: nothing else under the pointer is what a click takes.
+    if crate::sketch_tools::snap_lock::locked() {
+        return None;
+    }
     hits.iter().find(|h| crate::sketch_tools::takes(cmd, h)).cloned()
 }
 
@@ -12310,6 +12316,11 @@ pub(crate) fn sketch_plane_cursor(app: &SolveApp, proj: &Proj, pos: Pos2) -> Opt
 /// points within a few pixels and otherwise to a fine grid. Returns the snapped point and the
 /// id of the sketch point it snapped to.
 pub fn sketch_point_at(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<(Vec2, Option<String>)> {
+    crate::sketch_tools::snap_lock::point_at(app, proj, pos, || nearest_sketch_point_at(app, proj, pos))
+}
+
+/// [`sketch_point_at`] with no locked snap target.
+fn nearest_sketch_point_at(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<(Vec2, Option<String>)> {
     crate::sketch_tools::clear_reference_snap();
     crate::sketch_tools::clear_cloud_snap();
     let sid = crate::sketch_view::active_sketch(app)?;
@@ -12350,7 +12361,7 @@ pub fn sketch_point_at(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<(Vec2, 
 }
 
 /// Whether `at` is an existing sketch point close enough for `connect` to join a new point to it.
-fn on_existing_sketch_point(sk: &solidcraft_engine::sketch::Sketch, at: Vec2) -> bool {
+pub(crate) fn on_existing_sketch_point(sk: &solidcraft_engine::sketch::Sketch, at: Vec2) -> bool {
     sk.points.iter().any(|p| p.pos.dist(at) <= 1e-6)
 }
 
@@ -12664,6 +12675,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         let busy_dragging = manipulator_dragging || crate::ui_kit::is_scrubbing(ui.ctx()) || moving_view;
         app.preview.rolled_back = preview_should_roll_back(app, preview_held, platform, busy_dragging);
     }
+    crate::snap_lock::track(app, ui.ctx());
     let proj = projection(app, rect);
     let skip_picking = crate::pattern_skip::active(app);
     let skip_markers = crate::pattern_skip::project(app, &proj);
@@ -12737,11 +12749,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     });
     let hits = picked
         .map(|p| {
-            if primary_down || swatch_released || resp.clicked() || resp.secondary_clicked() {
+            let found = if primary_down || swatch_released || resp.clicked() || resp.secondary_clicked() {
                 pick_cached(app, &proj, p)
             } else {
                 pick_hover(app, &proj, p, ui.ctx())
-            }
+            };
+            crate::snap_lock::hits(app, &proj, p, found)
         })
         .unwrap_or_default();
     crate::frame_watch::step(app, "hover pick");
@@ -12794,7 +12807,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             ui.input(|i| i.modifiers),
             crate::tool_modifiers::Platform::of(ui.ctx()),
         ));
+        let keep = keep || crate::snap_lock::holds(app);
         crate::snap_wake::update(app, &hits, keep, hover.filter(|_| inside).map(|p| (&proj, p)));
+        crate::snap_lock::hold(app);
     }
     // Select Other: a press held still opens the list of everything under it; while the list is
     // open its row under the pointer is what lights up. A mode lit in the navigation bar or a
@@ -14015,7 +14030,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                     let d = q_raw - from;
                     let moving: Vec<(usize, Vec2)> =
                         own.iter().filter_map(|&p| if grab.is_some() { sk.point(p).map(|x| (p, x + d)) } else { Some((p, q_raw)) }).collect();
-                    Some((crate::drag_snap::find_for_drag(sk, &id, q_raw, d, &moving, &exclude, mm_px), mm_px))
+                    let locked = crate::snap_lock::on(app).then(|| crate::drag_snap::find_locked(sk, &moving)).flatten();
+                    Some((locked.or_else(|| crate::drag_snap::find_for_drag(sk, &id, q_raw, d, &moving, &exclude, mm_px)), mm_px))
                 });
                 found.unwrap_or((None, 0.0))
             };
@@ -15653,6 +15669,7 @@ fn origin_hidden_by_body(app: &SolveApp, proj: &Proj, feedback: Option<&egui::Co
 /// Screen-space dots: the origin point, and hovered or selected body vertices.
 fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: bool) {
     crate::snap_wake::draw(app, painter, proj);
+    crate::snap_lock::draw(app, painter, proj);
     // The point a part dragged in Assemble mode snapped to.
     if let Some(snapped) = app.viewport.occurrence_drag.as_ref().and_then(|d| d.snapped)
         && let Some(c) = proj.to_screen(snapped.at)
