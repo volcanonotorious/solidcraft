@@ -166,9 +166,15 @@ pub fn delete(app: &mut SolveApp) {
 }
 
 /// On selected faces and edges: every face connected to them, and beside it the same up to an
-/// angle, so the selection stops at sharper edges.
+/// angle, so the selection stops at sharper edges. Off on a mesh body, which has no shared edges.
 pub(crate) fn linked_items(app: &SolveApp) -> [Item; 2] {
-    let all = cmd(app, "select.linked", "Select Linked Faces");
+    let world = crate::open_meshing::session_world(&app.session);
+    let on_mesh = app.session.selection.iter().any(|s| match s {
+        Sel::Face { body, .. } | Sel::Edge { body, .. } => world.body(body).is_some_and(|b| b.body.is_mesh()),
+        _ => false,
+    });
+    let mut all = cmd(app, "select.linked", "Select Linked Faces");
+    all.enabled &= !on_mesh;
     let mut limited = act("ui.selectLinkedUpTo", "Select Linked Faces up to Angle", "select").on(all.enabled);
     // Tangent is the smallest angle the command takes.
     limited.children = [("Tangent", 1), ("15°", 15), ("30°", 30), ("45°", 45), ("60°", 60)]
