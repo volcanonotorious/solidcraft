@@ -955,6 +955,7 @@ pub fn make_faceuse_attempt_with(
                         .into_error())
                 }
             };
+            if std::env::var_os("SC_TRACE").is_some() { let near = found.as_ref().ok().and_then(|e| eu::face(brep, *e).ok().flatten()); let round: Vec<_> = edge::faces(brep, brep_edge, None)?; eprintln!("SC insert oface={face_to_make:?} oedge={other_edge:?} edge={brep_edge:?} region={region:?} beside={near:?} round={round:?}"); }
             // add the classified radial sector's Edgeuse to the sFaceEdgeuses list
             face_edgeuses.push(found?);
         }

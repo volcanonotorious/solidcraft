@@ -1504,6 +1504,7 @@ fn solid_result_holds(
     }
     // the radial order alone, read from the geometry: it needs no naming scheme, which a
     // result of B-reps recording none lacks though it is valid
+    if std::env::var_os("SC_TRACE").is_some() { for &e in &crowded { let r = result.edge(e)?; let ends: Vec<_> = [0.0, 0.5, 1.0].iter().filter_map(|t| r.curve.as_ref()?.evaluate_point(k, r.interval.evaluate(*t)).ok()).collect(); eprintln!("SC crowded {e:?} tol {:.3e} faces {:?} at {ends:?}", r.tolerance, crate::topology::edge::faces(result, e, None)?); } }
     if !crate::topology::brep::validation::edges_read_in_radial_order(k, result, &crowded)? {
         return Err(SolidError::boolean_defect(
             OP_BOOLEAN,

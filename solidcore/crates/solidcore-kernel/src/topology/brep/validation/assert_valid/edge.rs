@@ -856,6 +856,7 @@ fn radial_order(
                 rtn &= cx.rep.this_bool(b, C, this, 11, ok)?;
             }
         }
+        if std::env::var_os("SC_TRACE").is_some() { eprintln!("SC radial edge={e:?} target face {:?} radial face {:?} angle {angle_deg:.9} step {step_off} certified {} rtn {rtn}", eu1::face(b, target)?, eu1::face(b, radial)?, certified.is_some()); }
         angles.push(angle_deg);
 
         target = super::super::required(eu1::mate(b, radial)?)?;

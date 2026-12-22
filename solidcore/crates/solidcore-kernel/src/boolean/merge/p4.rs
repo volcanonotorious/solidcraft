@@ -1650,6 +1650,7 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        if sector.is_none() && std::env::var_os("SC_TRACE").is_some() { eprintln!("SC nosector rev={reverse} edge={edge_id:?} oe={other_edge:?} face={source_face:?}"); }
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -1792,6 +1793,7 @@ fn classify_edge_faces(
             ) && surfaces_of_other_kinds(primary, pf, other, of)?
                 && within_partner(kernels, primary, pf, other, of, reverse)?;
             let keep = coincident_keep(operation, same_side, non_solid, None);
+            if std::env::var_os("SC_TRACE").is_some() { eprintln!("SC coincident rev={reverse} edge={edge_id:?} pf={pf:?} of={of:?} keep={keep:?} zero={}", sector.zero_sector); }
             if if reverse {
                 state
                     .primary_marks
@@ -1956,6 +1958,7 @@ fn classify_edge_faces(
             } else {
                 None
             };
+            if std::env::var_os("SC_TRACE").is_some() { eprintln!("SC class rev={reverse} edge={edge_id:?} oe={other_edge:?} face={source_face:?} region={r:?} void={} keep={:?} set={collected:?}", void(opposite, r)?, region_keep(operation, reverse, void(opposite, r)? != 0, slice_same)); }
             if let Some(keep) = region_keep(operation, reverse, void(opposite, r)? != 0, slice_same)
             {
                 match (reverse, keep) {
@@ -3853,8 +3856,16 @@ fn editing_stages(
     };
     resolve_tangent_patches(kernels, state, faces, marks);
     classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
+    let sc_before = faces.keep.len() + faces.other_keep.len();
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
+    }
+    if std::env::var_os("SC_TRACE").is_some() {
+        eprintln!("SC lists keep={:?} delete={:?} okeep={:?} odelete={:?} before={sc_before} closed={}", faces.keep, faces.delete, faces.other_keep, faces.other_delete, state.intersection_loop_closed);
+        for (name, b) in [("P", &*primary), ("O", &*other)] {
+            for f in bp::faces(b, None)? { eprintln!("SC face {name} {f:?} {} edges {:?}", b.face(f)?.surface.as_ref().map_or("none", |s| match s.kind() { crate::surface::surface::p2::SurfaceKind::Plane(_) => "plane", crate::surface::surface::p2::SurfaceKind::Cone(_) => "cone", crate::surface::surface::p2::SurfaceKind::BSpline(_) => "bspline", crate::surface::surface::p2::SurfaceKind::Sphere(_) => "sphere", _ => "other" }), traverser::face_edges(b, f)?); }
+            for e in bp::edges(b, None)? { let r = b.edge(e)?; if let Some(c) = r.curve.as_ref() { let p = |t: f64| c.evaluate_point(kernels.primary, r.interval.evaluate(t)).map(|p| format!("{:.7},{:.7},{:.7}", p.x, p.y, p.z)).unwrap_or_default(); eprintln!("SC edge {name} {e:?} tol {:.3e} v {:?} ({}) ({}) ({}) mate {:?}", r.tolerance, edge::vertices(b, e, None)?, p(0.0), p(0.5), p(1.0), if name == "P" { state.edges.iter().position(|x| *x == e).and_then(|i| state.other_edges.get(i)).copied() } else { state.other_edges.iter().position(|x| *x == e).and_then(|i| state.edges.get(i)).copied() }); } }
+        }
     }
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
