@@ -4430,6 +4430,106 @@ fn select_boundary_tells_holes_by_topology_and_walks_each_loop() {
     assert_eq!((r["selected"].as_u64(), r["loops"].as_u64(), r["holes_left"].as_u64()), (Some(8), Some(2), Some(0)), "{r}");
 }
 
+/// #18106: Grow Selection adds the faces that share an edge with the selected ones, Shrink
+/// Selection takes the outer ring off again, both by as many steps as asked for. A plate with a
+/// square pocket has 11 faces: from the pocket's floor, its 4 walls are one step away, the top two,
+/// the 4 sides three and the bottom four. A step that can't be made is refused with the selection
+/// as it was, and neither command is an undo step.
+#[test]
+fn select_grow_and_shrink_step_a_face_selection_over_shared_edges() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name":"Plate", "length":20, "width":20, "height":10}));
+    run(&mut s, "solid.box", json!({"corner":[5,5,5], "length":10, "width":10, "height":5, "operation":"cut"}));
+    let history = (s.undo.len(), s.redo.len());
+    let floor = Vec3::new(7.0, 8.0, 5.0);
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Plate","point":floor}]}));
+    let start = s.selection.clone();
+    let made = |r: &Value| (r["selected"].as_u64(), r["steps"].as_u64());
+    let heights = |s: &Session| {
+        s.selection.iter().map(|x| if let Sel::Face { point, .. } = x { point.z } else { panic!("not a face: {x:?}") }).collect::<Vec<_>>()
+    };
+
+    // The walls: between the floor at z = 5 and the top at z = 10.
+    assert_eq!(made(&run(&mut s, "select.grow", json!({}))), (Some(5), Some(1)));
+    assert!(heights(&s).iter().skip(1).all(|z| *z > 5.0 && *z < 10.0), "{:?}", s.selection);
+    assert!(s.selection.starts_with(&start), "the floor stays as it was picked: {:?}", s.selection);
+    // Shrinking takes the walls off again: they meet the top, which isn't selected.
+    assert_eq!(made(&run(&mut s, "select.shrink", Value::Null)), (Some(1), Some(1)));
+    assert_eq!(s.selection, start);
+    // The floor alone is its own ring: nothing would be left.
+    assert!(s.execute("select.shrink", &json!({})).unwrap_err().to_string().contains("no face or edge selected"));
+    assert_eq!(s.selection, start);
+
+    // Walls, top, sides: everything but the bottom.
+    assert_eq!(made(&run(&mut s, "select.grow", json!({"steps": 3}))), (Some(10), Some(3)));
+    assert!(heights(&s).iter().all(|z| *z > 0.0), "{:?}", s.selection);
+    // Back past the sides and the top, to the floor and its walls.
+    assert_eq!(made(&run(&mut s, "select.shrink", json!({"steps": 2}))), (Some(5), Some(2)));
+    // More steps than there are: the whole body, then back to the last face left.
+    assert_eq!(made(&run(&mut s, "select.grow", json!({"steps": 1000}))), (Some(11), Some(3)));
+    let all = s.selection.clone();
+    assert!(s.execute("select.grow", &json!({})).is_err(), "nothing is left to add");
+    assert!(s.execute("select.shrink", &json!({})).unwrap_err().to_string().contains("no outer ring"), "a closed body's faces have no ring");
+    assert_eq!(s.selection, all);
+    s.selection.retain(|x| !matches!(x, Sel::Face { point, .. } if point.z == 0.0));
+    assert_eq!(made(&run(&mut s, "select.shrink", json!({"steps": 1000}))), (Some(1), Some(3)));
+    assert_eq!(s.selection, start);
+
+    for command in ["select.grow", "select.shrink"] {
+        for params in [json!({"steps": 0}), json!({"steps": 1001}), json!({"steps": -1}), json!({"steps": 1.5}), json!({"step": 1}), json!([])] {
+            assert!(s.execute(command, &params).is_err(), "{command} {params}");
+            assert_eq!(s.selection, start, "{command} {params}");
+        }
+    }
+    assert_eq!((s.undo.len(), s.redo.len()), history, "not an undo step");
+}
+
+/// #18106: edges are neighbours at a vertex, and each kind of item steps on its own body. One edge
+/// of a box meets two others at each end. Other selected items stay, a selection with no face or
+/// edge is refused, and so is growing past the 10,000 items a selection holds.
+#[test]
+fn select_grow_and_shrink_step_edges_over_vertices_and_each_body_on_its_own() {
+    let mut s = Session::default();
+    for (name, x) in [("A", 0), ("B", 20)] {
+        run(&mut s, "solid.box", json!({"corner":[x,0,0],"length":10,"width":10,"height":10,"body_name":name}));
+    }
+    assert!(s.execute("select.grow", &json!({})).is_err(), "nothing selected");
+    run(&mut s, "select.set", json!({"items":[{"type":"body","name":"A"}]}));
+    assert!(s.execute("select.grow", &json!({})).is_err(), "a body has no neighbours");
+    let of = |s: &Session, body: &str, face: bool| {
+        s.selection
+            .iter()
+            .filter(|x| match x {
+                Sel::Face { body: b, .. } => face && b == body,
+                Sel::Edge { body: b, .. } => !face && b == body,
+                _ => false,
+            })
+            .count()
+    };
+    let picks =
+        json!({"items":[{"type":"edge","body":"A","point":[4,0,0]}, {"type":"face","body":"B","point":[24,4,10]}, {"type":"feature","id":1}]});
+    run(&mut s, "select.set", picks);
+    let start = s.selection.clone();
+    assert_eq!(run(&mut s, "select.grow", json!({}))["selected"], 5 + 5 + 1);
+    assert_eq!((of(&s, "A", false), of(&s, "B", true)), (5, 5));
+    // The edges next to the one along x at y = z = 0 run along y or z from its ends.
+    for x in &s.selection {
+        if let Sel::Edge { point, .. } = x {
+            assert!((point.y == 0.0 && point.z == 0.0) || ([0.0, 10.0].contains(&point.x) && point.y * point.z == 0.0), "{point:?}");
+        }
+    }
+    run(&mut s, "select.shrink", json!({}));
+    assert_eq!(s.selection, start, "back to the picks, the feature among them");
+    // A's edges go on to 5, 11 and 12; B's faces are all in after two steps and stay 6.
+    assert_eq!(run(&mut s, "select.grow", json!({"steps": 3}))["selected"], 12 + 6 + 1);
+
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"A","index":0}]}));
+    s.selection.extend((1..10_000).map(|id| Sel::Feature { id }));
+    let before = s.selection.clone();
+    assert!(s.execute("select.grow", &json!({})).unwrap_err().to_string().contains("10000 items"));
+    assert_eq!(s.selection, before, "the selection stays as it was");
+}
+
 /// #19632: `solid.hole` takes length expressions as `position`, but the stored hole keeps them in
 /// `at` and `position` is the evaluated point, so editing `position` with an expression failed
 /// with "expected f64". The edit takes it as the creation command does and the hole follows it.

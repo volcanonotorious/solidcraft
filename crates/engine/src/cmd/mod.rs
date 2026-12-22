@@ -378,6 +378,7 @@ mod pulleys_tests;
 pub(crate) mod scan_align;
 mod script;
 mod section;
+mod select_grow;
 mod selection;
 pub mod settings;
 mod shaft_spline;
@@ -1059,6 +1060,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(markups::COMMANDS.iter());
     v.extend(delete::COMMANDS.iter());
     v.extend(edit::COMMANDS.iter());
+    v.extend(select_grow::COMMANDS.iter());
     v.extend(selection::COMMANDS.iter());
     v.extend(named_selection::COMMANDS.iter());
     v.extend(clipboard::COMMANDS.iter());

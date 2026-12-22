@@ -5,6 +5,7 @@ use super::{
     EdgeLoopParams, ParallelEdgesParams, SameLookParams, SelectAllParams, SelectClearParams, SelectClearResult, SelectFilterParams,
     SelectFilterResult, SelectInvertParams, SelectItem, SelectMode, SelectSetParams, SelectSetResult, SharpEdgesParams, read_item,
 };
+use crate::schema::select_grow::{GrowParams, GrowResult, ShrinkParams};
 use crate::schema::tests::{assert_keys, assert_strict_keeps_todays_errors, conforms};
 use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 use crate::{Sel, Session};
@@ -19,6 +20,8 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<SameLookParams>(), &["body", "face"]);
     assert_keys(input_schema_for::<ParallelEdgesParams>(), &["body", "edge"]);
     assert_keys(input_schema_for::<SharpEdgesParams>(), &["add", "angle_deg", "body"]);
+    assert_keys(input_schema_for::<GrowParams>(), &["steps"]);
+    assert_keys(input_schema_for::<ShrinkParams>(), &["steps"]);
 }
 
 /// #16536: `select.filter` takes one of three words and answers it, and says so: the published
@@ -73,6 +76,27 @@ fn the_filter_answers_the_mode_it_was_given() {
         let mut strict = crate::schema::tests::session_at(level);
         let said = strict.execute("select.filter", &json!({"mode": "body", "mode2": "body"})).err().map(|e| e.to_string());
         assert!(said.as_deref().is_some_and(|e| e.contains("mode2")), "{level:?}: {said:?}");
+    }
+}
+
+/// #18106: `select.grow` and `select.shrink` publish the range `steps` takes and reply as their
+/// schema says: a box's face with its four neighbours, and back.
+#[test]
+fn growing_and_shrinking_reply_with_their_schema() {
+    for (command, input) in [("select.grow", input_schema_for::<GrowParams>()), ("select.shrink", input_schema_for::<ShrinkParams>())] {
+        let spec = crate::find_command(command).unwrap();
+        assert!(spec.contract.is_some() && spec.output.is_some() && !spec.undoable, "{command}");
+        let steps = &input.as_value()["properties"]["steps"];
+        assert_eq!((steps["minimum"].as_u64(), steps["maximum"].as_u64()), (Some(1), Some(1000)), "{command}: {steps}");
+    }
+    let schema = output_schema_for::<GrowResult>().as_value().clone();
+    let mut s = crate::schema::tests::session_at(ParamCheck::Strict);
+    s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "body_name": "A"})).unwrap();
+    s.execute("select.set", &json!({"items": [{"type": "face", "body": "A", "index": 0}]})).unwrap();
+    for (command, selected) in [("select.grow", 5), ("select.shrink", 1)] {
+        let r = s.execute(command, &json!({"steps": 1})).unwrap();
+        assert!(conforms(&schema, &schema, &r), "{r} doesn't match {schema}");
+        assert_eq!(r, json!({"selected": selected, "steps": 1}), "{command}");
     }
 }
 
