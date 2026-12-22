@@ -1,6 +1,6 @@
 //! Contracts and result types for the selection commands in `cmd/edit.rs`: `select.set`,
-//! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`, `select.sharp_edges` and
-//! `select.parallel_edges`.
+//! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`,
+//! `select.tangent_faces`, `select.sharp_edges` and `select.parallel_edges`.
 //!
 //! `select.set` reads `items` and `add` from the raw JSON. Each item reads as the handler reads
 //! it ([`read_item`] is the handler's own first step, so a call the handler takes is a call the
@@ -226,6 +226,47 @@ pub struct EdgeLoopResult {
     pub face: usize,
     /// The loop's edges, in the order the loop runs, each once.
     pub edges: Vec<usize>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Select faces together with every face that carries them on smoothly (#18097): the faces across
+/// their smooth edges, the faces across those faces' smooth edges, and so on, up to the sharp
+/// edges. From one face of a pocket's floor with rounded sides, the floor, the rounds and the walls
+/// they run into. An edge is smooth when the faces on its two sides meet within 2 degrees all along
+/// it, measured on their exact surfaces, never on the mesh: the angle Shell's tangent chain allows.
+/// `body` and `faces` name the faces together; without them, every selected face, on one body or
+/// more. A face already selected stays at the point it was picked. A face with no smooth edge is
+/// selected alone. A mesh body has no smooth faces to follow and is refused. Not an undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct TangentFacesParams {
+    /// The name of a body in the design. Given with `faces`; default: the bodies of the selected faces.
+    pub body: Option<String>,
+    /// Face indices of that body, at least one. Given with `body`; default: every selected face.
+    pub faces: Option<Vec<usize>>,
+    /// Add the faces to the current selection instead of replacing it. Default: false.
+    pub add: Option<bool>,
+}
+
+/// The faces one body's picks stand for.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TangentFaces {
+    /// The body the faces are on.
+    pub body: String,
+    /// The picked faces, then the faces joined to them, outwards from the picks, each once.
+    pub faces: Vec<usize>,
+}
+
+/// What `select.tangent_faces` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TangentFacesResult {
+    /// How many items are selected now.
+    pub selected: usize,
+    /// The faces selected, body by body.
+    pub chains: Vec<TangentFaces>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

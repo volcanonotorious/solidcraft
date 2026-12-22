@@ -488,6 +488,29 @@ fn face_menu_lists_only_what_acts_on_the_faces() {
     }
 }
 
+/// #18097: Select Tangent Faces on a face's menu selects the faces that carry it on smoothly, up to
+/// the sharp edges: a block's rounded top edge joins its top, the round and the wall under it.
+#[test]
+fn the_face_menu_selects_the_tangent_faces() {
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    app.run("solid.box", json!({"length":40,"width":30,"height":20,"body_name":"Block"})).unwrap();
+    app.run("solid.fillet", json!({"edges": [[20, 0, 20]], "radius": 4})).unwrap();
+    app.run("select.set", json!({"items": [{"type": "face", "body": "Block", "point": [20, 20, 20]}]})).unwrap();
+    let items = context_menu::items(&app, &Target::Viewport);
+    context_menu::run_item(&mut app, &find(&items, "Select Tangent Faces"), pos2(0.0, 0.0));
+    let on = |app: &SolveApp, at: Vec3| {
+        let state = app.session.world_state().unwrap();
+        solidcraft_engine::doc::appearance::face_index_at(state.body("Block").unwrap(), at).unwrap()
+    };
+    let mut got: Vec<usize> =
+        app.session.selection.iter().filter_map(|s| if let solidcraft_engine::Sel::Face { index, .. } = s { Some(*index) } else { None }).collect();
+    let round = 4.0 - 4.0 * 0.5_f64.sqrt();
+    let mut want = vec![on(&app, Vec3::new(20.0, 20.0, 20.0)), on(&app, Vec3::new(20.0, round, 20.0 - round)), on(&app, Vec3::new(20.0, 0.0, 5.0))];
+    got.sort_unstable();
+    want.sort_unstable();
+    assert_eq!((app.session.selection.len(), got), (3, want));
+}
+
 /// #21776: Export Face as DXF offers the body's name, then writes the right-clicked face.
 #[test]
 fn export_face_as_dxf_writes_the_face_to_the_file_picked() {

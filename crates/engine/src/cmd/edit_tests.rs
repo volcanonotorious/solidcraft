@@ -4394,6 +4394,91 @@ fn select_edge_loop_takes_the_rim_of_a_pocket_from_one_edge() {
     }
 }
 
+#[cfg(feature = "solidcore")]
+/// #18097: from one face, the faces that carry it on across smooth edges, up to the sharp ones,
+/// from the exact surfaces: the ring of walls and rounds of a block with its upright edges
+/// rounded (4 + 4 faces, not the top or bottom), and a top, a round and a wall from any of them.
+/// Every selected face counts, on several bodies. A face already selected stays as it was picked,
+/// a face with only sharp edges stays alone, and a refused call leaves the selection.
+#[test]
+fn select_tangent_faces_stops_at_sharp_edges() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name":"Ring", "length":40, "width":30, "height":10}));
+    run(&mut s, "solid.fillet", json!({"edges":[[0,0,5],[40,0,5],[40,30,5],[0,30,5]], "radius":4}));
+    run(&mut s, "solid.box", json!({"body_name":"Step", "corner":[60,0,0], "length":20, "width":20, "height":20, "operation":"new"}));
+    run(&mut s, "solid.fillet", json!({"edges":[[70,0,20]], "radius":5}));
+    let faces = |s: &Session, on: &str| {
+        let mut out: Vec<usize> =
+            s.selection.iter().filter_map(|x| if let Sel::Face { body, index, .. } = x { (body == on).then_some(*index) } else { None }).collect();
+        out.sort_unstable();
+        out
+    };
+    let pick = |s: &mut Session, body: &str, at: [f64; 3]| {
+        run(s, "select.set", json!({"items":[{"type":"face", "body":body, "point":at}]}));
+        faces(s, body)[0]
+    };
+    assert!(s.execute("select.tangent_faces", &json!({})).is_err(), "nothing selected");
+
+    // The ring, from a flat wall and from a round: every face but the flat top and bottom.
+    let top = pick(&mut s, "Ring", [20.0, 15.0, 10.0]);
+    let bottom = pick(&mut s, "Ring", [20.0, 15.0, 0.0]);
+    let ring: Vec<usize> = (0..10).filter(|f| *f != top && *f != bottom).collect();
+    let round = [4.0 - 4.0 * 0.5_f64.sqrt(), 4.0 - 4.0 * 0.5_f64.sqrt(), 5.0];
+    for at in [[20.0, 0.0, 5.0], round] {
+        let picked = pick(&mut s, "Ring", at);
+        let history = (s.undo.len(), s.redo.len());
+        let r = run(&mut s, "select.tangent_faces", json!({}));
+        assert_eq!((r["selected"].as_u64(), faces(&s, "Ring")), (Some(8), ring.clone()), "from {at:?}: {r}");
+        assert_eq!(r["chains"][0]["faces"][0].as_u64(), Some(picked as u64), "the pick comes first: {r}");
+        assert_eq!(history, (s.undo.len(), s.redo.len()), "selecting is not an undo step");
+    }
+
+    // The top has only sharp edges: it stays alone.
+    pick(&mut s, "Ring", [20.0, 15.0, 10.0]);
+    let r = run(&mut s, "select.tangent_faces", json!({}));
+    assert_eq!((r["selected"].as_u64(), faces(&s, "Ring")), (Some(1), vec![top]), "{r}");
+
+    // One top edge rounded: the top, the round and the wall under it, not the other walls. The
+    // pick stays at the point it was made.
+    let at = Vec3::new(62.0, 18.0, 20.0);
+    let step_top = pick(&mut s, "Step", [at.x, at.y, at.z]);
+    let r = run(&mut s, "select.tangent_faces", json!({}));
+    assert_eq!(r["selected"], 3, "{r}");
+    assert!(s.selection.contains(&Sel::Face { body: "Step".into(), index: step_top, point: at }), "{:?}", s.selection);
+    let step = faces(&s, "Step");
+    let wall = pick(&mut s, "Step", [70.0, 0.0, 5.0]);
+    assert!(step.contains(&wall), "{step:?}");
+    run(&mut s, "select.tangent_faces", json!({}));
+    assert_eq!(faces(&s, "Step"), step, "the same faces from the wall");
+
+    // Faces of two bodies, each with its own chain; `add` keeps what else is selected, once each.
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Ring","point":[20,0,5]}, {"type":"face","body":"Step","point":at}]}));
+    let r = run(&mut s, "select.tangent_faces", json!({}));
+    assert_eq!((r["selected"].as_u64(), r["chains"].as_array().map(Vec::len)), (Some(11), Some(2)), "{r}");
+    assert_eq!((faces(&s, "Ring"), faces(&s, "Step")), (ring.clone(), step.clone()));
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Step","point":at}]}));
+    let r = run(&mut s, "select.tangent_faces", json!({"body":"Ring", "faces":[ring[0]], "add":true}));
+    assert_eq!((r["selected"].as_u64(), faces(&s, "Step")), (Some(9), vec![step_top]), "{r}");
+    let r = run(&mut s, "select.tangent_faces", json!({"add":true}));
+    assert_eq!((r["selected"].as_u64(), faces(&s, "Step")), (Some(11), step), "{r}");
+
+    let selected = s.selection.clone();
+    for params in [
+        json!({"body":"Ring"}),
+        json!({"faces":[0]}),
+        json!({"body":"Ring", "faces":[]}),
+        json!({"body":"Missing", "faces":[0]}),
+        json!({"body":"Ring", "faces":[10]}),
+        json!({"body":"Ring", "faces":[u64::MAX]}),
+        json!({"body":"Ring", "faces":[-1]}),
+        json!({"body":"Ring", "faces":[0], "extra":true}),
+        json!([]),
+    ] {
+        assert!(s.execute("select.tangent_faces", &params).is_err(), "{params}");
+        assert_eq!(s.selection, selected, "{params}");
+    }
+}
+
 /// #18098 (review): a hole is told from the faces' loops, not from boxes, so a square face that
 /// sits in the box of an L-shaped face, but outside the face, keeps its edges; two loops that only
 /// meet at a vertex are two loops; and `add` keeps an edge the user picked as it was picked.
