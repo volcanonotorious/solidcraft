@@ -1647,6 +1647,12 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
             v.push(cmd(app, "solid.press_pull", "Press Pull"));
         }
         v.push(cmd(app, "select.boundary", "Select Boundary"));
+        // The pocket of the face right-clicked, else of the last face selected (#18100).
+        if let Some(Sel::Face { body, index, .. }) = under.or_else(|| sel.iter().rev().find(|s| matches!(s, Sel::Face { .. })))
+            && crate::open_meshing::session_world(&app.session).body(body).is_some_and(|b| !b.body.is_mesh() && !b.is_surface())
+        {
+            v.push(cmd(app, "select.pocket", "Select Pocket Faces").with(json!({ "body": body, "face": index })));
+        }
         v.push(cmd(app, "inspect.measure", "Measure"));
         // What cannot act on these faces is left out; Repeat stays, greyed (#28162).
         v.retain(|i| i.enabled || i.is_sep() || i.id == "ui.repeat");
@@ -4702,6 +4708,24 @@ mod tests {
         let faces: Vec<usize> =
             h.app.session.selection.iter().filter_map(|s| if let Sel::Face { index, .. } = s { Some(*index) } else { None }).collect();
         assert_eq!(faces, [1, 2, 3, 4, 5]);
+    }
+
+    /// #18100: on a face of a solid the view's menu offers Select Pocket Faces, and running it
+    /// takes the pocket of the face right-clicked, not of the last one selected.
+    #[test]
+    fn the_view_menu_selects_the_pocket_of_the_face_right_clicked() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"body_name":"Plate"})).unwrap();
+        h.app.run("solid.box", json!({"corner":[5,5,5],"length":10,"width":10,"height":5,"operation":"cut"})).unwrap();
+        let floor = json!({"type":"face","body":"Plate","point":[10,10,5]});
+        h.app.run("select.set", json!({"items":[floor, {"type":"face","body":"Plate","point":[1,1,10]}]})).unwrap();
+        h.app.menu.face = h.app.session.selection.first().cloned();
+        let menu = items(&h.app, &Target::Viewport);
+        let item = menu.iter().find(|i| i.id == "select.pocket").expect("a face offers Select Pocket Faces");
+        assert!(item.enabled);
+        run_item(&mut h.app, item, egui::pos2(0.0, 0.0));
+        assert_eq!(h.app.session.selection.len(), 5, "{:?}", h.app.session.selection);
+        assert!(h.app.session.selection.iter().all(|s| matches!(s, Sel::Face { point, .. } if point.z < 9.0)));
     }
 
     /// #20660: a point's distance from a construction line offers Toggle Radius / Diameter; the

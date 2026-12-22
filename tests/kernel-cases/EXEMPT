@@ -617,6 +617,7 @@ select.filter                     the selection
 select.invert                     the selection
 select.mode                       the selection: engine cmd/edit_tests.rs, ui-egui selection_mode_tests.rs
 select.parallel_edges             the selection; crates/engine/src/cmd/edit_tests.rs
+select.pocket                     the selection; crates/engine/src/cmd/edit_tests.rs::select_pocket_takes_the_walls_and_the_floor_with_no_history
 select.same_look                  the selection
 select.set                        the selection
 select.sharp_edges                the selection; crates/engine/src/cmd/edit_tests.rs
