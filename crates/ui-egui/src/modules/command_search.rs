@@ -235,6 +235,8 @@ pub fn search(app: &SolveApp, query: &str) -> Vec<SearchMatch> {
 #[derive(Default)]
 pub(crate) struct SearchResults {
     pub(crate) commands: Vec<Row>,
+    /// How many of `commands`, from the first, are the pinned ones shown as icons.
+    pub(crate) pinned: usize,
     pub(crate) design: Vec<Row>,
     pub(crate) typed: Option<TypedResult>,
 }
@@ -324,7 +326,8 @@ impl CommandSearch {
             let typed = self.typed_row(query, id, &params).map(|row| TypedResult { command: id.into(), params, row });
             SearchResults { typed, ..Default::default() }
         } else {
-            SearchResults { commands: self.command_rows(app, query), design: self.design_rows(app, query), typed: None }
+            let (commands, pinned) = self.command_rows(app, query);
+            SearchResults { commands, pinned, design: self.design_rows(app, query), typed: None }
         }
     }
 
@@ -375,7 +378,11 @@ impl CommandSearch {
 
     /// The desktop also describes the editor's live buffer, so pressing Enter in the
     /// same frame as the final keystroke selects the result for that keystroke.
-    fn command_rows(&self, app: &SolveApp, query: &str) -> Vec<Row> {
+    ///
+    /// With nothing typed the commands pinned for this place come first, in the person's order;
+    /// their number is returned too. Opened at the cursor, the box shows only those until
+    /// something is typed.
+    fn command_rows(&self, app: &SolveApp, query: &str) -> (Vec<Row>, usize) {
         let empty = query.trim().is_empty();
         let saved = !app.sbox.recent.is_empty() || !app.sbox.pinned.is_empty();
         let limit = if !empty {
@@ -386,7 +393,20 @@ impl CommandSearch {
             8
         };
         let overlay = crate::toolbar::state_overlay(app);
-        ranked(app, query)
+        let mut found = ranked(app, query);
+        let mut commands = Vec::new();
+        if empty {
+            for id in shortcut_box::pinned_here(app) {
+                if let Some(at) = found.iter().position(|(_, row)| row.0 == id) {
+                    commands.push(found.remove(at));
+                }
+            }
+        }
+        let pinned = commands.len();
+        if pinned == 0 || !app.sbox.at_cursor() {
+            commands.append(&mut found);
+        }
+        let rows: Vec<_> = commands
             .into_iter()
             .filter(|(_, row)| !empty || !saved || app.sbox.recent.iter().chain(&app.sbox.pinned).any(|id| id == row.0))
             .take(limit)
@@ -403,7 +423,9 @@ impl CommandSearch {
                     .collect();
                 self.row(&id.to_ascii_lowercase(), command.action(app, &overlay, false), cells).ok()
             })
-            .collect()
+            .collect();
+        let pinned = pinned.min(rows.len());
+        (rows, pinned)
     }
 }
 

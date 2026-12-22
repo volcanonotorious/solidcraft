@@ -27,6 +27,10 @@ pub(crate) const MAX_RESULTS: usize = 80;
 pub struct ShortcutBox {
     /// Fallback anchor when there is no ribbon (headless tests).
     at: Option<Pos2>,
+    /// The box was just opened: the next frame decides whether it opens at the cursor.
+    place: bool,
+    /// Where the cursor was when the box opened at it, for as long as the box shows there.
+    cursor: Option<Pos2>,
     /// The highlighted row.
     index: usize,
     /// What is typed.
@@ -142,12 +146,112 @@ impl ShortcutBox {
         self.recent.insert(0, id.to_string());
         self.recent.truncate(RECENT);
     }
+    /// The box is open at the cursor, not in the ribbon or centred.
+    pub(crate) fn at_cursor(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    /// Moves pinned command `id` next to pinned command `target`: after it, or before it.
+    fn move_pin(&mut self, id: &str, target: &str, after: bool) {
+        if id == target || !self.pinned.iter().any(|p| p == target) {
+            return;
+        }
+        let Some(from) = self.pinned.iter().position(|p| p == id) else { return };
+        let moved = self.pinned.remove(from);
+        let to = self.pinned.iter().position(|p| p == target).map_or(from, |at| at + usize::from(after));
+        self.pinned.insert(to.min(self.pinned.len()), moved);
+    }
+
     pub fn toggle_pin(&mut self, id: &str) {
         if self.pinned.iter().any(|p| p == id) {
             self.pinned.retain(|p| p != id);
         } else {
             self.pinned.push(id.to_string());
         }
+    }
+}
+
+/// The pinned commands that belong where the person is working, in their order (#25572, #29187):
+/// the Sketch tab's while a sketch is edited, the other tabs' while none is, and the Render and
+/// Drawing workspaces' own there. A command on both kinds of tab (Dimension), on one that serves
+/// models and sketches alike, or on none shows in both.
+pub(crate) fn pinned_here(app: &SolveApp) -> Vec<&'static str> {
+    let drawing = crate::drawing_workspace::active(app);
+    let (render, sketch) = (crate::render_workspace::active(app), crate::workspace::focused_sketch(app).is_some());
+    let here = |c: &solidcraft_engine::CommandSpec| {
+        let tabs = solidcraft_engine::ribbon::placements(c.id);
+        let everywhere = tabs.is_empty() || tabs.iter().any(|p| matches!(p.tab.as_str(), "Inspect" | "Manage" | "View"));
+        if drawing {
+            // Search itself leaves out what the Drawing workspace can't run.
+            true
+        } else if c.id.starts_with("render.") || c.tab.starts_with("RENDER") {
+            render
+        } else {
+            everywhere || (!render && tabs.iter().any(|p| (p.tab == "Sketch") == sketch))
+        }
+    };
+    let mut out = Vec::new();
+    for c in app.sbox.pinned.iter().filter_map(|id| solidcraft_engine::find_command(id)) {
+        if here(c) && !out.contains(&c.id) {
+            out.push(c.id);
+        }
+    }
+    out
+}
+
+/// Where the box goes for a cursor at `p`, its top left and its width: the middle of the first row
+/// of its `icons` pinned icons under the cursor, inside `screen`. It is as wide as the icons need
+/// until something is typed (`typing`); then it has its full width and room below for the results.
+fn cursor_place(p: Pos2, icons: usize, typing: bool, screen: Rect, full: f32, t: &Tokens) -> (Pos2, f32) {
+    let cell = ui_kit::Menu::GRID_CELL;
+    let columns = icons.clamp(1, ui_kit::CommandSearch::pinned_columns(full - t.space_12));
+    let row = columns as f32 * cell;
+    let width = if typing { full } else { (row + t.space_12).max(t.form_card_width + t.space_24).min(full) };
+    let field = t.control_height + t.space_12;
+    let above_icons = field + t.space_6 + t.space_4;
+    // Under the field: seven result rows or so, or the rows of icons and the line of keys.
+    let below = if typing { cell * 7.0 } else { (icons.div_ceil(columns) + 1) as f32 * cell };
+    let at = pos2(
+        (p.x - t.space_6 - row / 2.0).min(screen.right() - width - t.space_4).max(screen.left() + t.space_4),
+        (p.y - above_icons - cell / 2.0).min(screen.bottom() - field - below).max(screen.top() + t.space_4),
+    );
+    (at, width)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// The entry an arrow key goes to from `index`: the first `pinned` of `total` are icons in rows of
+/// `columns`, the rest a list under them. Left and Right move through the icons only.
+fn step_from(index: usize, step: Step, pinned: usize, columns: usize, total: usize) -> usize {
+    let (columns, last_row) = (columns.max(1), pinned.saturating_sub(1) / columns.max(1));
+    let icon = |row: usize, column: usize| (row * columns + column).min(pinned.saturating_sub(1));
+    if total == 0 {
+        return 0;
+    }
+    if index >= pinned {
+        return match step {
+            Step::Down => (index + 1) % total,
+            Step::Up if index == pinned && pinned > 0 => icon(last_row, 0),
+            Step::Up => (index + total - 1) % total,
+            Step::Left | Step::Right => index,
+        };
+    }
+    let (row, column) = (index / columns, index % columns);
+    match step {
+        Step::Right => (index + 1) % pinned,
+        Step::Left => (index + pinned - 1) % pinned,
+        Step::Down if row < last_row => icon(row + 1, column),
+        Step::Down if total > pinned => pinned,
+        Step::Down => icon(0, column),
+        Step::Up if row > 0 => icon(row - 1, column),
+        Step::Up if total > pinned => total - 1,
+        Step::Up => icon(last_row, column),
     }
 }
 
@@ -312,10 +416,13 @@ fn closest(query: &str) -> Option<&'static str> {
         .map(|(_, label)| label)
 }
 
-/// Open the box at a point (the cursor), or at the middle of the window.
+/// Open the box in the ribbon, or at the cursor when commands are pinned for this place. `at` is
+/// where it goes without a ribbon (the middle of the window by default).
 pub fn open(app: &mut SolveApp, at: Option<Pos2>) {
     app.ui.palette_open = true;
     app.sbox.at = at;
+    app.sbox.place = true;
+    app.sbox.cursor = None;
     app.sbox.index = 0;
     app.sbox.set_query(String::new());
     app.sbox.focus = true;
@@ -377,6 +484,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("sc_sbox_text")));
         if progress == 0.0 {
             app.sbox.at = None;
+            app.sbox.cursor = None;
         }
         if ribbon.is_none() && progress == 0.0 {
             return;
@@ -389,9 +497,20 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let centred = app.preferences.command_search_centred && (open || progress > 0.0);
     let room = if centred { view.width() } else { screen.width() };
     let width = ui_kit::CommandSearch::width().min((room - t.space_8).max(t.space_24));
+    // With commands pinned for this place the key opens the box at the cursor, their icons under
+    // it (#25572, #29187). A click on the ribbon's field still opens it there.
+    if open && std::mem::take(&mut app.sbox.place) && !centred && !pinned_here(app).is_empty() {
+        app.sbox.cursor = ctx.pointer_latest_pos().filter(|p| screen.contains(*p) && !ribbon.is_some_and(|r| r.contains(*p)));
+    }
+    let cursor = app.sbox.cursor.map(|p| {
+        let typed = if open { &app.sbox.text } else { &app.sbox.closing_text };
+        cursor_place(p, pinned_here(app).len(), !typed.trim().is_empty(), screen, width, &t)
+    });
+    let width = cursor.map_or(width, |(_, width)| width);
+    let cursor = cursor.map(|(at, width)| Rect::from_min_size(at, vec2(width, t.control_height)));
     let centre =
         centred.then(|| Rect::from_min_size(pos2(view.center().x - width / 2.0, view.top() + view.height() / 3.0), vec2(width, t.control_height)));
-    let closed = centre.or(ribbon).unwrap_or_else(|| {
+    let closed = centre.or(cursor).or(ribbon).unwrap_or_else(|| {
         Rect::from_min_size(
             pos2(
                 fallback.x.clamp(screen.left() + t.space_4, (screen.right() - width - t.space_4).max(screen.left() + t.space_4)),
@@ -421,10 +540,17 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     } else {
         String::new()
     };
-    let (up, down, enter, esc, tab, keep) = ctx.input(|i| {
+    let (arrow, enter, esc, tab, keep) = ctx.input(|i| {
         (
-            i.key_pressed(egui::Key::ArrowUp),
-            i.key_pressed(egui::Key::ArrowDown),
+            [
+                (egui::Key::ArrowUp, Step::Up),
+                (egui::Key::ArrowDown, Step::Down),
+                (egui::Key::ArrowLeft, Step::Left),
+                (egui::Key::ArrowRight, Step::Right),
+            ]
+            .into_iter()
+            .find(|(key, _)| i.key_pressed(*key))
+            .map(|(_, step)| step),
             i.key_pressed(egui::Key::Enter),
             i.key_pressed(egui::Key::Escape),
             i.key_pressed(egui::Key::Tab),
@@ -434,6 +560,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let mut open_field = false;
     let mut picked = None;
     let mut menu = None;
+    // A pinned icon dropped beside another one: which, beside which, and on its right side.
+    let mut dropped: Option<(String, String, bool)> = None;
     // The command result under the pointer, when it has a place on the ribbon to show.
     let mut hovered = None;
     if open && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
@@ -490,18 +618,20 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                         refresh_hidden(app);
                     }
                     results = search.results(app, &query);
-                    let SearchResults { commands: rows, design, typed: mode } = &results;
+                    let SearchResults { commands: rows, pinned, design, typed: mode } = &results;
+                    let columns = ui_kit::CommandSearch::pinned_columns(width - t.space_12);
                     let enabled: Vec<_> = rows
                         .iter()
                         .map(|r| CommandRow::from_row(r).is_some_and(|r| r.enabled()))
                         .chain(design.iter().map(|_| true))
                         .take(MAX_RESULTS)
                         .collect();
-                    if down || up {
-                        let step = if down { 1 } else { enabled.len().saturating_sub(1) };
+                    if let Some(step) = arrow {
+                        let mut at = app.sbox.index;
                         for _ in 0..enabled.len() {
-                            app.sbox.index = (app.sbox.index + step) % enabled.len().max(1);
-                            if enabled.get(app.sbox.index).copied().unwrap_or(false) {
+                            at = step_from(at, step, *pinned, columns, enabled.len());
+                            if enabled.get(at).copied().unwrap_or(false) {
+                                app.sbox.index = at;
                                 break;
                             }
                         }
@@ -546,20 +676,64 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                     let empty = query.trim().is_empty();
                                     let mut last_recent = None;
                                     let recent = |row: &CommandRow<'_>| empty && app.sbox.recent.iter().any(|id| id == row.command);
-                                    for (index, row) in rows.iter().filter_map(CommandRow::from_row).enumerate() {
+                                    let dimmed = |row: &CommandRow<'_>| {
+                                        !row.enabled()
+                                            || (crate::drawing_workspace::active(app)
+                                                && solidcraft_engine::find_command(row.command)
+                                                    .is_some_and(|c| !crate::render_workspace::interactive_command_info(app, c).enabled))
+                                    };
+                                    if *pinned > 0 {
+                                        if app.sbox.cursor.is_none() {
+                                            ui_kit::CommandSearch::heading(ui, "search.pinned", *pinned);
+                                        }
+                                        let icons: Vec<_> = rows.iter().take(*pinned).filter_map(CommandRow::from_row).collect();
+                                        let mut cells = Vec::new();
+                                        for (line, icons) in icons.chunks(columns).enumerate() {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 0.0;
+                                                for (column, row) in icons.iter().enumerate() {
+                                                    let index = line * columns + column;
+                                                    let highlighted = index == app.sbox.index;
+                                                    let response = row.show_pinned(ui, highlighted, dimmed(row));
+                                                    if highlighted && arrow.is_some() {
+                                                        ui.scroll_to_rect(response.rect, None);
+                                                    }
+                                                    if response.clicked() {
+                                                        picked = Some(index);
+                                                    }
+                                                    if response.hovered() && row.has_ribbon_place() {
+                                                        hovered = Some((row.node.id.clone(), row.command.to_owned()));
+                                                    }
+                                                    if response.secondary_clicked() {
+                                                        menu = Some((response.rect.left_bottom(), row.command.to_owned()));
+                                                    }
+                                                    cells.push((row.command, response));
+                                                }
+                                            });
+                                        }
+                                        if let Some((id, drag)) =
+                                            cells.iter().find(|(_, r)| r.dragged_by(egui::PointerButton::Primary) || r.drag_stopped())
+                                            && let Some(p) = ctx.pointer_latest_pos()
+                                            && let Some((target, over)) = cells.iter().find(|(target, r)| target != id && r.rect.contains(p))
+                                        {
+                                            let after = p.x > over.rect.center().x;
+                                            ui_kit::CommandSearch::pinned_drop_mark(ui, over.rect, after);
+                                            if drag.drag_stopped() {
+                                                dropped = Some(((*id).to_owned(), (*target).to_owned(), after));
+                                            }
+                                        }
+                                    }
+                                    for (index, row) in rows.iter().filter_map(CommandRow::from_row).enumerate().skip(*pinned) {
                                         let is_recent = recent(&row);
                                         if last_recent != Some(is_recent) {
-                                            let count = rows.iter().filter_map(CommandRow::from_row).filter(|r| recent(r) == is_recent).count();
+                                            let count =
+                                                rows.iter().skip(*pinned).filter_map(CommandRow::from_row).filter(|r| recent(r) == is_recent).count();
                                             ui_kit::CommandSearch::heading(ui, if is_recent { "search.recent" } else { "search.commands" }, count);
                                             last_recent = Some(is_recent);
                                         }
                                         let highlighted = index == app.sbox.index;
-                                        let spec = solidcraft_engine::find_command(row.command);
-                                        let dim = !row.enabled()
-                                            || (crate::drawing_workspace::active(app)
-                                                && spec.is_some_and(|c| !crate::render_workspace::interactive_command_info(app, c).enabled));
-                                        let response = row.show(ui, &query, highlighted, dim);
-                                        if highlighted && (up || down) {
+                                        let response = row.show(ui, &query, highlighted, dimmed(&row));
+                                        if highlighted && arrow.is_some() {
                                             ui.scroll_to_rect(response.rect, None);
                                         }
                                         if response.clicked() {
@@ -590,7 +764,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                             &format!("{badge} · {}", ui_kit::present::resolve(detail)),
                                             Some(ui_kit::SearchBadge::Kind),
                                         );
-                                        if item.highlighted && (up || down) {
+                                        if item.highlighted && arrow.is_some() {
                                             ui.scroll_to_rect(response.rect, None);
                                         }
                                         if response.clicked() {
@@ -611,7 +785,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                         });
                                         ui.add_space(t.space_8);
                                     }
-                                    if empty {
+                                    if empty && (*pinned == 0 || !app.sbox.at_cursor()) {
                                         ui_kit::text(
                                             ui,
                                             &tr!("search.try", example = r#"solid.extrude {"distance": 20}"#),
@@ -634,6 +808,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     app.sbox.closing_text = query.clone();
+    if let Some((id, target, after)) = dropped {
+        app.sbox.move_pin(&id, &target, after);
+    }
     let changed = query != app.sbox.text;
     if changed {
         post(&search.query, Act::Set(ValueData::Search(query.clone())), Phase::Live);
@@ -660,7 +837,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         app.record_search(ctx, search, results, pending);
         return;
     }
-    let SearchResults { commands: rows, design, typed: mode } = &results;
+    let SearchResults { commands: rows, design, typed: mode, .. } = &results;
     if tab && mode.is_none() {
         let completion = rows
             .get(app.sbox.index)
@@ -1466,5 +1643,173 @@ mod tests {
         assert!(h.app.sbox.recent.is_empty());
         assert!(crate::scenario::rect_of("menu:solid.extrude").is_some());
         assert_eq!(crate::scenario::handles("menu:").len(), 1);
+    }
+
+    /// A harness out of the start page with `pinned` commands and the pointer at `at`.
+    fn pinned_harness(pinned: &[&str], at: Pos2) -> crate::scenario::Harness {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.sbox.load(&json!({ "pinned": pinned }));
+        h.frames(3);
+        h.call("ui.move", json!({"x": at.x, "y": at.y}));
+        h.frames(2);
+        h
+    }
+
+    /// S with pinned commands opens the box at the cursor with their icons under it; typing
+    /// searches there; a pick runs the command and closes the box (#25572, #29187).
+    #[test]
+    fn s_opens_the_pinned_commands_at_the_cursor() {
+        use crate::scenario::{handles, rect_of};
+        let at = pos2(700.0, 420.0);
+        let mut h = pinned_harness(&["solid.box", "solid.extrude", "inspect.measure"], at);
+        h.app.sbox.recent = vec!["solid.fillet".into()];
+        let closed = rect_of("ribbon:search").unwrap();
+        h.step(&json!({"key": "S"})).unwrap();
+        h.frames(10);
+        assert!(h.app.ui.palette_open && h.app.sbox.at_cursor());
+        let field = rect_of("ribbon:search").unwrap();
+        assert!(field.x_range().contains(at.x) && field.bottom() < at.y, "{field:?} over the cursor");
+        let icons: Vec<_> = ["solid.box", "solid.extrude", "inspect.measure"].map(|id| rect_of(&format!("search:pinned:{id}")).unwrap()).into();
+        assert!(icons.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5 && w[0].top() == w[1].top()), "in their order: {icons:?}");
+        assert!(icons[1].contains(at) && (icons[1].center() - at).length() < 1.5, "the cursor is in the middle of their row: {icons:?}");
+        assert!(handles("search:command:").is_empty(), "nothing else until something is typed");
+
+        // Typing searches every command in the same place.
+        h.app.sbox.set_query("fillet".into());
+        h.frames(3);
+        let typing = rect_of("ribbon:search").unwrap();
+        assert_eq!(typing.min, field.min, "the box stays put");
+        assert_eq!((typing.width(), field.width() < typing.width()), (ui_kit::CommandSearch::width(), true), "it widens for the results");
+        assert!(rect_of("search:command:solid.fillet").is_some() && rect_of("search:pinned:solid.box").is_none());
+        h.app.sbox.set_query(String::new());
+        h.frames(3);
+
+        h.step(&json!({"click": {"handle": "search:pinned:solid.box"}})).unwrap();
+        h.frames(10);
+        assert!(!h.app.ui.palette_open && !h.app.sbox.at_cursor());
+        assert_eq!(h.app.dialog.as_ref().and_then(|d| d.command()), Some("solid.box"));
+        assert_eq!(rect_of("ribbon:search"), Some(closed), "closed, the field is back in the ribbon");
+    }
+
+    /// Without a pinned command that belongs here S opens the search in the ribbon as before, and
+    /// so do a click on the ribbon's field and the centred preference with some pinned.
+    #[test]
+    fn the_box_opens_in_its_old_place_without_pins_from_a_click_and_when_centred() {
+        use crate::scenario::rect_of;
+        let at = pos2(700.0, 420.0);
+        for pinned in [&[][..], &["sketch.line"][..], &["not.a.command"][..]] {
+            let mut h = pinned_harness(pinned, at);
+            let closed = rect_of("ribbon:search").unwrap();
+            h.step(&json!({"key": "S"})).unwrap();
+            h.frames(10);
+            assert!(h.app.ui.palette_open && !h.app.sbox.at_cursor(), "{pinned:?}");
+            assert_eq!(rect_of("ribbon:search").unwrap().right_top(), closed.right_top(), "{pinned:?}");
+        }
+        let mut h = pinned_harness(&["solid.box"], at);
+        h.app.sbox.recent = vec!["solid.fillet".into()];
+        let closed = rect_of("ribbon:search").unwrap();
+        h.step(&json!({"click": {"handle": "ribbon:search"}})).unwrap();
+        h.frames(10);
+        assert!(h.app.ui.palette_open && !h.app.sbox.at_cursor());
+        assert_eq!(rect_of("ribbon:search").unwrap().right_top(), closed.right_top());
+        assert!(rect_of("search:pinned:solid.box").is_some() && rect_of("search:command:solid.fillet").is_some(), "pins, then recent commands");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(10);
+        h.app.preferences.command_search_centred = true;
+        h.call("ui.move", json!({"x": at.x, "y": at.y}));
+        h.step(&json!({"key": "S"})).unwrap();
+        h.frames(10);
+        assert!(h.app.ui.palette_open && !h.app.sbox.at_cursor(), "the centred preference wins");
+    }
+
+    /// The pins follow the place: sketch tools in a sketch, the others outside it, and commands
+    /// for both (Dimension is on the Sketch and Annotate tabs) everywhere, each once and in the
+    /// person's order.
+    #[test]
+    fn pins_follow_the_sketch_and_the_model() {
+        let mut h = pinned_harness(
+            &["sketch.line", "solid.extrude", "inspect.measure", "gone.command", "sketch.dimension", "render.start", "solid.box", "solid.box"],
+            pos2(700.0, 420.0),
+        );
+        assert_eq!(pinned_here(&h.app), ["solid.extrude", "inspect.measure", "sketch.dimension", "solid.box"]);
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        assert_eq!(pinned_here(&h.app), ["sketch.line", "inspect.measure", "sketch.dimension"]);
+        assert_eq!(h.app.sbox.pinned.len(), 8, "nothing is forgotten");
+    }
+
+    /// The box stays inside the window, with room for results while typing, whatever the cursor;
+    /// away from the edges the cursor is on the icons and typing doesn't move the box.
+    #[test]
+    fn at_the_cursor_the_box_stays_inside_the_window() {
+        let t = Tokens::get();
+        for size in [vec2(1280.0, 720.0), vec2(640.0, 480.0), vec2(200.0, 100.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let full = ui_kit::CommandSearch::width().min(size.x - t.space_8);
+            for p in [screen.min, screen.center(), screen.max, screen.right_top(), screen.left_bottom()] {
+                for (icons, typing) in [(0, false), (3, false), (3, true), (25, false), (64, false)] {
+                    let (at, width) = cursor_place(p, icons, typing, screen, full, &t);
+                    let why = format!("{size:?} {p:?} {icons} {typing}: {at:?} {width}");
+                    assert!(at.x >= 0.0 && at.y >= 0.0 && width > 0.0 && at.x + width <= size.x, "{why}");
+                    assert!(!typing || size.y < 400.0 || size.y - at.y >= 300.0, "room for results: {why}");
+                }
+            }
+        }
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let place = |p, typing| cursor_place(p, 3, typing, screen, ui_kit::CommandSearch::width(), &t).0;
+        assert_eq!(place(pos2(600.0, 300.0), false), place(pos2(600.0, 300.0), true));
+        // Low in the window too, as the icons need little room.
+        assert_eq!(place(pos2(600.0, 620.0), false).y - place(pos2(600.0, 300.0), false).y, 320.0);
+    }
+
+    /// The arrow keys go through the icons in rows and on into the list under them.
+    #[test]
+    fn arrow_keys_move_through_the_icons_and_the_list() {
+        use Step::{Down, Left, Right, Up};
+        // Twelve icons in rows of ten, then three rows of the list.
+        let go = |from, step| step_from(from, step, 12, 10, 15);
+        assert_eq!([go(0, Right), go(11, Right), go(0, Left)], [1, 0, 11]);
+        assert_eq!([go(1, Down), go(7, Down), go(10, Down)], [11, 11, 12]);
+        assert_eq!([go(12, Up), go(11, Up), go(3, Up)], [10, 1, 14]);
+        assert_eq!([go(14, Down), go(13, Up), go(13, Left)], [0, 12, 13]);
+        // Icons only, and the list only (as without pins).
+        assert_eq!([step_from(3, Down, 4, 10, 4), step_from(3, Up, 4, 10, 4)], [3, 3]);
+        assert_eq!([step_from(2, Down, 0, 10, 3), step_from(0, Up, 0, 10, 3), step_from(0, Right, 0, 10, 3)], [0, 2, 0]);
+        assert_eq!(step_from(5, Down, 0, 0, 0), 0);
+    }
+
+    /// Enter runs the icon the arrow keys chose.
+    #[test]
+    fn enter_runs_the_chosen_pin() {
+        let mut h = pinned_harness(&["solid.box", "solid.cylinder"], pos2(700.0, 420.0));
+        h.step(&json!({"key": "S"})).unwrap();
+        h.frames(10);
+        h.step(&json!({"key": "ArrowRight"})).unwrap();
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.frames(3);
+        assert_eq!(h.app.dialog.as_ref().and_then(|d| d.command()), Some("solid.cylinder"));
+    }
+
+    /// Dragging an icon onto another one's side reorders the pins, those of other places kept.
+    #[test]
+    fn dragging_an_icon_reorders_the_pins() {
+        let mut h = pinned_harness(&["solid.box", "sketch.line", "solid.cylinder", "solid.sphere"], pos2(700.0, 420.0));
+        h.step(&json!({"key": "S"})).unwrap();
+        h.frames(10);
+        let rect = |id: &str| crate::scenario::rect_of(&format!("search:pinned:{id}")).unwrap();
+        let (from, to) = (rect("solid.box").center(), rect("solid.sphere").right_center() - vec2(6.0, 0.0));
+        h.step(&json!({"drag": [[from.x, from.y], [to.x, to.y]]})).unwrap();
+        h.frames(3);
+        assert_eq!(h.app.sbox.pinned, ["sketch.line", "solid.cylinder", "solid.sphere", "solid.box"]);
+        assert!(h.app.ui.palette_open && h.app.dialog.is_none(), "a drag neither runs nor closes");
+
+        let mut pins = ShortcutBox { pinned: ["a", "b", "c"].map(String::from).into(), ..Default::default() };
+        pins.move_pin("c", "a", false);
+        assert_eq!(pins.pinned, ["c", "a", "b"]);
+        for (id, target) in [("a", "a"), ("x", "a"), ("a", "x")] {
+            pins.move_pin(id, target, true);
+            assert_eq!(pins.pinned, ["c", "a", "b"], "{id} beside {target} changes nothing");
+        }
     }
 }

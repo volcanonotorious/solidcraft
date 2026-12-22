@@ -204,6 +204,18 @@ impl CommandSearch {
         super::Menu::heading(ui, &format!("{}  {count}", solidcraft_ui_text::tr_by_id(label)));
     }
 
+    /// How many pinned icons ([`super::MenuItem::pinned_cell`]) stand side by side in `width`.
+    pub fn pinned_columns(width: f32) -> usize {
+        ((width / super::Menu::GRID_CELL).floor() as usize).max(1)
+    }
+
+    /// Where a pinned icon dragged over the one at `rect` would land: a rule on that side of it.
+    pub fn pinned_drop_mark(ui: &Ui, rect: Rect, after: bool) {
+        let t = Tokens::get();
+        let x = if after { rect.right() } else { rect.left() };
+        ui.painter().vline(x, rect.shrink(t.space_4).y_range(), Stroke::new(t.space_2, t.accent));
+    }
+
     pub fn detail(ui: &mut Ui, text: &str) {
         let t = Tokens::get();
         crate::Container::show_backing(
@@ -277,6 +289,27 @@ impl CommandSearch {
 }
 
 impl super::MenuItem<'_> {
+    /// A pinned command: a large icon as in the ribbon's icon grid, its name and key in the
+    /// tooltip. It can be dragged even while the command is unavailable.
+    pub fn pinned_cell(&self, ui: &mut Ui) -> Response {
+        let t = Tokens::get();
+        let side = super::Menu::GRID_CELL;
+        let (r, response) = ui.allocate_exact_size(vec2(side, side), if self.enabled { Sense::click_and_drag() } else { Sense::drag() });
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
+        let cell = r.shrink(t.space_2);
+        if self.enabled && (self.highlighted || response.hovered()) {
+            painter.rect_filled(cell, CommandSearch::inner_radius(), t.accent_soft);
+        }
+        if self.enabled && self.highlighted {
+            painter.rect_stroke(cell, CommandSearch::inner_radius(), Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+        }
+        self.icon.paint_plain(&painter, r.shrink(t.space_8), if self.enabled { 1.0 } else { 0.4 });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, self.enabled, self.label));
+        solidcraft_ui_registry::publish_target(&format!("menu:{}", self.id), r);
+        let tip = if self.shortcut.is_empty() { self.label.to_owned() } else { format!("{}  ({})", self.label, self.shortcut) };
+        response.backing_on_hover_text(tip)
+    }
+
     /// 38 pt search row: shared menu states, 26 pt tile, highlighted match, path and keycap.
     pub fn search_row(&self, ui: &mut Ui, query: &str, path: &str, badge: Option<SearchBadge>) -> Response {
         let t = Tokens::get();

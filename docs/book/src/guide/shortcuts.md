@@ -71,7 +71,7 @@ Keys handled by the window itself:
 
 | Key | Action |
 |---|---|
-| S | command search under the ribbon search field |
+| S | command search under the ribbon search field, or at the cursor with the commands you pinned (**Pin to Shortcuts**) |
 | V | show or hide the selected bodies, sketches and planes; with a right-click menu open, its Show/Hide (a folder, the Origin folder, an origin plane) |
 | F2 | rename the selected browser or timeline item; with several bodies selected, all of them: the first takes the name, the others `name (2)`, `name (3)`…, as **Rename Selected Bodies** does in a selected body's menu |
 | F6 | fit the view to the selection, or to everything shown when nothing is selected; with a drawing open, fit the sheet (as End does) |
