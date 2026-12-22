@@ -3690,7 +3690,7 @@ fn sketch_for_notes() -> (Harness, u64) {
     let id = h.app.run("sketch.create", json!({"plane": "XY"})).unwrap()["sketch"].as_u64().unwrap();
     h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]})).unwrap();
     h.app.run("sketch.options", json!({"snap": false})).unwrap();
-    h.run(&json!([{"call": "ui.resize", "params": {"width": 1280, "height": 720}}])).unwrap();
+    h.run(&json!([{"call": "ui.resize", "params": {"width": 1280, "height": 720}}, {"call": "ui.view", "params": {"view": "top"}}])).unwrap();
     h.settle();
     (h, id)
 }
