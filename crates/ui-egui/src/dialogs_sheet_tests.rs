@@ -312,9 +312,9 @@ fn a_two_sided_contour_flange_is_made_and_edited_in_the_dialog() {
     crate::test_support::click(&mut h, "dialog:ui.direction");
     crate::test_support::click(&mut h, "dialog:ui.direction:ui.two_sides");
     assert!(crate::scenario::handle_at("dialog:Distance 2").is_some(), "Two Sides shows Distance 2");
-    let Some(Kind::Sheet(Sm::Flange { direction, distance2, .. })) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("flange dialog") };
+    let Some(Kind::Sheet(Sm::Flange { direction, distances, .. })) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("flange dialog") };
     assert_eq!(*direction, CONTOUR_TWO_SIDES);
-    *distance2 = "7 mm".into();
+    distances[1] = "7 mm".into();
     let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
     assert_eq!((&commands[0].1["params"]["distance2"], &commands[0].1["params"]["symmetric"]), (&json!("7 mm"), &json!(false)));
     h.app.dialog = None;
@@ -324,8 +324,8 @@ fn a_two_sided_contour_flange_is_made_and_edited_in_the_dialog() {
     assert!((bounds.min.y + 7.0).abs() < 1e-9 && (bounds.max.y - 20.0).abs() < 1e-9, "{bounds:?}");
 
     let mut edit = edit_dialog(&h.app, id, None).unwrap();
-    let Kind::Sheet(Sm::Flange { direction, distance, distance2, .. }) = &mut edit.kind else { panic!("flange dialog") };
-    assert_eq!((*direction, distance.as_str(), distance2.as_str()), (CONTOUR_TWO_SIDES, "20 mm", "7 mm"));
+    let Kind::Sheet(Sm::Flange { direction, distances, .. }) = &mut edit.kind else { panic!("flange dialog") };
+    assert_eq!((*direction, distances[0].as_str(), distances[1].as_str()), (CONTOUR_TWO_SIDES, "20 mm", "7 mm"));
     *direction = 0;
     let commands = apply_commands(&h.app, &edit).unwrap();
     assert!(commands[0].1["params"].get("distance2").is_none(), "{commands:?}");

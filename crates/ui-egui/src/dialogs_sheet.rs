@@ -481,9 +481,8 @@ crate::dialog_descriptor::dialog_descriptors! {
                 /// `CONTOUR_DIRECTIONS`).
                 direction: usize,
                 flip: bool,
-                distance: String,
-                /// Contour flange: the width on the second side with Two Sides.
-                distance2: String,
+                /// Contour flange: its width on the first side, and on the second with Two Sides.
+                distances: Box<[String; 2]>,
                 /// Contour flange: the width on the other side of the sketch plane.
                 reverse: bool,
                 rule: usize,
@@ -623,7 +622,7 @@ impl Sm {
         }
         Some(match self {
             Sm::Flange { ty: 1, height, .. } => ("Height", ValueKind::Length, height),
-            Sm::Flange { ty: 2, distance, .. } => ("Distance", ValueKind::Length, distance),
+            Sm::Flange { ty: 2, distances, .. } => ("Distance", ValueKind::Length, &mut distances[0]),
             Sm::Hem { length, .. } => ("Length", ValueKind::Length, length),
             Sm::Fold { angle, .. } => ("Angle", ValueKind::Angle, angle),
             Sm::Jog { offset, .. } => ("Offset", ValueKind::Length, offset),
@@ -641,6 +640,11 @@ pub const FLANGE_ENDS: [(&str, &str); 4] = [
     ("end_extension", "End Extension"),
 ];
 
+/// A contour flange's widths on the first and the second side, as a new window has them.
+fn contour_distances(app: &SolveApp) -> Box<[String; 2]> {
+    Box::new(["20", "10"].map(|size| crate::dialogs::length_default(&app.session, size)))
+}
+
 fn new_flange(app: &SolveApp, ty: usize) -> Sm {
     Sm::Flange {
         ty,
@@ -654,8 +658,7 @@ fn new_flange(app: &SolveApp, ty: usize) -> Sm {
         orientation: 1,
         direction: 0,
         flip: false,
-        distance: crate::dialogs::length_default(&app.session, "20"),
-        distance2: crate::dialogs::length_default(&app.session, "10"),
+        distances: contour_distances(app),
         reverse: false,
         rule: 0,
         own: Vec::new(),
@@ -1395,8 +1398,7 @@ pub(crate) fn flange_fields(app: &mut SolveApp, k: &mut Sm, inputs: &[SelInput],
         orientation,
         direction,
         flip,
-        distance,
-        distance2,
+        distances,
         reverse,
         rule,
         own,
@@ -1416,6 +1418,7 @@ pub(crate) fn flange_fields(app: &mut SolveApp, k: &mut Sm, inputs: &[SelInput],
     else {
         return;
     };
+    let [distance, distance2] = &mut **distances;
     *ty = flange_type(inputs);
     let kind = FLANGE_TYPES.get(*ty).copied().map(solidcraft_ui_text::tr_by_id).unwrap_or("");
     let mut fields = vec![Field::value("sm_flange_type", "Type", kind)];
@@ -2465,8 +2468,7 @@ pub fn commands(app: &SolveApp, k: &Sm, inputs: &[SelInput], extra: &Map<String,
             orientation,
             direction,
             flip,
-            distance,
-            distance2,
+            distances,
             reverse,
             rule,
             own,
@@ -2583,13 +2585,13 @@ pub fn commands(app: &SolveApp, k: &Sm, inputs: &[SelInput], extra: &Map<String,
                         "type": "contour",
                         "sketch": sketch,
                         "curves": ids,
-                        "distance": distance,
+                        "distance": distances[0],
                         "orientation": CONTOUR_ORIENTATION_VALUES.get(*orientation).copied().unwrap_or("side1"),
                         "symmetric": *direction == CONTOUR_SYMMETRIC,
                         "reverse": reverse,
                     });
                     if *direction == CONTOUR_TWO_SIDES {
-                        p["distance2"] = json!(distance2);
+                        p["distance2"] = json!(distances[1]);
                     }
                     put(&mut p, &[("radius", radius)]);
                     p
@@ -2838,18 +2840,17 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind) -> Option<(Kind, Vec<SelI
         }
         FeatureKind::SheetContour { sketch, curves, distance, radius, rule, orientation, symmetric, distance2, flip, reverse, .. } => {
             let mut f = new_flange(app, 2);
-            if let Sm::Flange { flip: fl, rule: r, distance: d, distance2: d2, reverse: rv, radius: rad, orientation: o, direction: dir, .. } = &mut f
-            {
+            if let Sm::Flange { flip: fl, rule: r, distances: d, reverse: rv, radius: rad, orientation: o, direction: dir, .. } = &mut f {
                 *fl = *flip;
                 *rv = *reverse;
                 *r = rule_index(rule);
-                *d = distance.to_string();
+                d[0] = distance.to_string();
                 *rad = radius.as_ref().map(ToString::to_string).unwrap_or_default();
                 *o =
                     orientation.as_deref().and_then(|value| CONTOUR_ORIENTATION_VALUES.iter().position(|candidate| *candidate == value)).unwrap_or(1);
                 if let Some(second) = distance2 {
                     *dir = CONTOUR_TWO_SIDES;
-                    *d2 = second.to_string();
+                    d[1] = second.to_string();
                 } else if *symmetric {
                     *dir = CONTOUR_SYMMETRIC;
                 }
@@ -2950,8 +2951,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind) -> Option<(Kind, Vec<SelI
                 orientation: 1,
                 direction: 0,
                 flip: *flip,
-                distance: crate::dialogs::length_default(&app.session, "20"),
-                distance2: crate::dialogs::length_default(&app.session, "10"),
+                distances: contour_distances(app),
                 reverse: false,
                 rule: 0,
                 own,
