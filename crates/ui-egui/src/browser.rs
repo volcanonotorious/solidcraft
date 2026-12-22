@@ -5064,6 +5064,8 @@ pub struct CanvasPanel {
     pub(crate) dragging: Option<u8>,
     /// Direct manipulation active while Edit Canvas is open.
     pub(crate) edit_drag: Option<CanvasEditDrag>,
+    /// Edit Canvas: the next viewport click gives the image's new plane (#10659).
+    pub(crate) takes_plane: bool,
     /// A click on the image has set Point B: Straighten's hint then asks for the direction and
     /// the Straighten button rather than for Point A again (#11989).
     pub picked_both: bool,
@@ -5097,6 +5099,7 @@ impl CanvasPanel {
             next: 0,
             dragging: None,
             edit_drag: None,
+            takes_plane: false,
             picked_both: false,
         }
     }

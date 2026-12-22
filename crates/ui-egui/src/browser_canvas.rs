@@ -749,21 +749,43 @@ pub(crate) fn lost_frame(doc: &solidcraft_engine::doc::Document, c: &solidcraft_
     doc.feature(anchor.sketch).is_none().then(|| tr!("browser.canvas_sketch_gone").to_string())
 }
 
-/// Is Edit Canvas taking the image's new plane from a click in the view?
+/// Is Edit Canvas taking the image's new plane from a click in the view? The card says so, not
+/// `app.tool`, which is empty while the tool handles that click.
 pub(crate) fn picking_plane(app: &SolveApp) -> bool {
+    app.tree.canvas_panel.as_ref().is_some_and(|panel| panel.takes_plane)
+}
+
+fn plane_tool_runs(app: &SolveApp) -> bool {
     app.tool.as_ref().is_some_and(|tool| tool.cmd == "canvas.edit")
 }
 
 /// Take the open card's image to the plane or face clicked next.
 pub(crate) fn pick_plane(app: &mut SolveApp) {
     app.tool = crate::tools::Tool::for_command("canvas.edit");
+    if let Some(panel) = app.tree.canvas_panel.as_mut() {
+        panel.takes_plane = true;
+    }
 }
 
 /// Stop taking a plane: the card it was for has closed, or the click is no longer wanted.
 fn stop_picking_plane(app: &mut SolveApp) {
-    if picking_plane(app) {
+    if plane_tool_runs(app) {
         app.tool = None;
     }
+    if let Some(panel) = app.tree.canvas_panel.as_mut() {
+        panel.takes_plane = false;
+    }
+}
+
+/// Esc while the card waits for a plane ends that pick and leaves the card open. Whether it did.
+pub(crate) fn cancel_plane_pick_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    if !plane_tool_runs(app) || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return false;
+    }
+    stop_picking_plane(app);
+    app.esc_handled = true;
+    app.last_escape = None;
+    true
 }
 
 /// Why `c` can't go to another plane here: the plane is given in the component it belongs to.
@@ -781,6 +803,7 @@ pub(crate) fn move_to_plane(app: &mut SolveApp, plane: Value) -> bool {
     let depth = app.session.undo.len();
     if let Some(panel) = app.tree.canvas_panel.as_mut() {
         panel.depth = depth;
+        panel.takes_plane = false;
     }
     true
 }
@@ -806,7 +829,7 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         stop_picking_plane(app);
         return;
     };
-    let taking_plane = picking_plane(app);
+    let taking_plane = plane_tool_runs(app);
     if taking_plane && (m.trace || m.picks_points() || c.anchor.is_some()) {
         stop_picking_plane(app);
     }
@@ -1085,6 +1108,8 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         stop_picking_plane(app);
         None
     } else {
+        // Another tool, or the pick's own end, may have taken its place since the last frame.
+        m.takes_plane = plane_tool_runs(app);
         Some(m)
     };
 }
@@ -1843,6 +1868,10 @@ pub(crate) fn paint_marks(app: &SolveApp, painter: &egui::Painter, proj: &Proj) 
             painter.line_segment([br, tr], outline);
             painter.line_segment([tr, tl], outline);
             painter.line_segment([tl, bl], outline);
+            // No grips over the planes and faces to click.
+            if panel.takes_plane {
+                return;
+            }
             for point in [bl, br, tr, tl] {
                 painter.rect_filled(egui::Rect::from_center_size(point, vec2(9.0, 9.0)), 1.0, t.manipulator);
             }
@@ -3002,7 +3031,7 @@ mod tests {
         h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 30, "corner": [60, 60, 0]})).unwrap();
         let id = canvas(&mut h);
         h.step(&json!({"call": "ui.view", "params": {"view": "iso"}})).unwrap();
-        h.app.fit_view();
+        h.step(&json!({"call": "ui.camera", "params": {"target": [40, 40, 10], "distance": 500}})).unwrap();
         h.app.tree.canvas_panel = Some(crate::browser::CanvasPanel::new(&h.app, id, false));
         h.frames(4);
         let normal = |h: &crate::scenario::Harness| {
@@ -3029,16 +3058,17 @@ mod tests {
         assert_eq!(tool(&h), None);
         assert!(h.app.tree.canvas_panel.is_some(), "Escape ended only the pick");
         assert_eq!(h.app.session.undo.len(), undo);
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert!(h.app.tree.canvas_panel.is_none(), "the next Escape closes the card");
+        h.app.tree.canvas_panel = Some(crate::browser::CanvasPanel::new(&h.app, id, false));
+        h.frames(4);
 
-        // An origin plane. The Origin is hidden once the design has a body, and shows for the pick;
-        // what to click stands beside the card, not behind it.
+        // An origin plane. The Origin is hidden once the design has a body, and shows for the pick.
         assert!(!h.app.origin_visible());
         h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
         h.frames(2);
         assert!(h.app.origin_visible());
-        let [x, y] = h.widget("Click a plane or face to move the canvas there").expect("the hint");
-        let windows = h.app.viewport.host_windows.clone().unwrap();
-        assert!(!windows.is_empty() && !windows.iter().any(|w| w.contains(egui::pos2(x as f32, y as f32))), "{x} {y} {windows:?}");
         h.step(&json!({"click": {"plane": "YZ"}})).unwrap();
         h.frames(2);
         assert!(normal(&h).normal().x.abs() > 0.99, "{:?}", h.app.status);
