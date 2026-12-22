@@ -22,6 +22,7 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::Part(_) => Some("parts.insert"),
         Kind::PartSize(_) => Some("parts.resize"),
         Kind::SaveMesh(k) => Some(crate::dialogs_save_mesh::command_id(k)),
+        Kind::SelectSimilar(_) => Some(crate::dialogs_select_similar::COMMAND),
         Kind::UrdfExport(_) => Some("file.export"),
         Kind::SdfExport(_) => Some("file.export"),
         Kind::StepExport { .. } => Some("file.export_step"),
@@ -1025,6 +1026,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         Kind::Motion(k) => enter |= crate::dialogs_motion::rows(app, host, k, &mut d.inputs),
         Kind::PartSize(k) => enter |= crate::dialogs_part_size::rows(app, host, k),
         Kind::SaveMesh(k) => enter |= crate::dialogs_save_mesh::rows(app, host, k, &mut d.inputs),
+        Kind::SelectSimilar(k) => enter |= crate::dialogs_select_similar::rows(app, host, k, &d.inputs),
         Kind::UrdfExport(f) => enter |= crate::dialogs_urdf::rows(host, f),
         Kind::SdfExport(f) => crate::dialogs_sdf::rows(host, f),
         Kind::StepExport { named_selections } => {

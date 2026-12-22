@@ -451,6 +451,7 @@ impl Harness {
             || self.app.stand_up_later.is_some()
             || self.app.op_check.busy()
             || crate::pattern_skip::busy(&self.app)
+            || matches!(self.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::SelectSimilar(k)) if k.busy())
             // The face names the pointer's or a pick's light waits for.
             || crate::timeline::naming_at_work()
             || !crate::drawing_jobs::idle(&self.app)

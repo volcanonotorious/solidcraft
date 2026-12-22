@@ -113,6 +113,7 @@ pub mod dialogs_rotate_member;
 pub mod dialogs_save_mesh;
 pub mod dialogs_scan_align;
 pub mod dialogs_sdf;
+pub mod dialogs_select_similar;
 pub mod dialogs_shaft_spline;
 pub mod dialogs_sheet;
 pub mod dialogs_surface;
@@ -2634,7 +2635,7 @@ impl SolveApp {
             timeline::stop_playback(self);
         }
         let selection_changed = self.session.selection != selected_before
-            || matches!(id, "select.set" | "select.clear" | "select.same_look" | "select.invert" | "select.all");
+            || matches!(id, "select.set" | "select.clear" | "select.same_look" | "select.similar" | "select.invert" | "select.all");
         if done.is_ok() && selection_changed {
             self.tree.clear_folder_pick();
             if id == "select.set" {
