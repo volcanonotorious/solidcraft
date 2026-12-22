@@ -54,7 +54,7 @@ const MAX_FACES: usize = 20_000;
 const NEAR: f64 = 1e-6;
 /// A cone joins a wall when their axes are this close, in mm: SMLib places a cone's frame a
 /// hair off its hole's, and a countersink is one feature with the hole it opens.
-const COAXIAL: f64 = 1e-3;
+pub(crate) const COAXIAL: f64 = 1e-3;
 /// How far a slot end's two sides may sit from one diameter, in radians: an obround end is cut
 /// by one plane through the axis, so they sit on one exactly.
 const SLOT_END: f64 = 0.6;
@@ -167,7 +167,7 @@ fn union(a: &[usize], b: &[usize]) -> Vec<usize> {
 }
 
 /// How many times a face's loops use each edge.
-fn edge_uses(f: &Face) -> BTreeMap<usize, usize> {
+pub(crate) fn edge_uses(f: &Face) -> BTreeMap<usize, usize> {
     let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
     for l in &f.loops {
         let Loop::Edges { edges } = l else { continue };
@@ -192,15 +192,20 @@ fn rim_edges(uses: &BTreeMap<usize, usize>, axis: Vec3, edges: &[Option<([Vec3; 
 
 /// Whether a face's material lies outside its surface: its shell then reads it against the
 /// natural normal, which points away from the axis of a cylinder or cone.
-fn material_outside(forward: Option<bool>) -> bool {
+pub(crate) fn material_outside(forward: Option<bool>) -> bool {
     forward == Some(false)
 }
 
 /// Each face's side as its label reads it: whether its shell uses the face along the natural
-/// normal of its surface. A shell's `forward` is about the face's NURBS form, and a mirrored
-/// body's form runs against its label, so it is turned to the label's. A face in no shell, or
-/// whose form does not evaluate, has no known side.
+/// normal of its surface ([`label_side`]). A face in no shell, or whose form does not evaluate,
+/// has no known side.
 fn label_forward(record: &Brep) -> Vec<Option<bool>> {
+    shell_forward(record).into_iter().enumerate().map(|(face, forward)| label_side(record, face, forward)).collect()
+}
+
+/// Whether each face's shell uses it along the normal of its form, as the record says it. `None`
+/// for a face in no shell.
+pub(crate) fn shell_forward(record: &Brep) -> Vec<Option<bool>> {
     let mut forward = vec![None; record.faces.len()];
     for shell in &record.shells {
         if let Shell::Faces { faces, .. } = shell {
@@ -211,13 +216,13 @@ fn label_forward(record: &Brep) -> Vec<Option<bool>> {
             }
         }
     }
-    for (i, slot) in forward.iter_mut().enumerate() {
-        *slot = match (*slot, solidcraft_kernel::query::face_form_turns(record, i)) {
-            (Some(forward), Some(turns)) => Some(forward != turns),
-            _ => None,
-        };
-    }
     forward
+}
+
+/// The side `forward` ([`shell_forward`]) of face `face`, turned to its label's: a shell's
+/// `forward` is about the face's NURBS form, and a mirrored body's form runs against its label.
+pub(crate) fn label_side(record: &Brep, face: usize, forward: Option<bool>) -> Option<bool> {
+    Some(forward? != solidcraft_kernel::query::face_form_turns(record, face)?)
 }
 
 /// The bores of one record: every round hole, and every obround slot, with its wall's extent.
@@ -1206,7 +1211,7 @@ fn groups(parent: &mut [usize], ids: &[usize]) -> Vec<Vec<usize>> {
 }
 
 /// Two axes are parallel, either way round.
-fn parallel(a: Vec3, b: Vec3) -> bool {
+pub(crate) fn parallel(a: Vec3, b: Vec3) -> bool {
     a.dot(b).abs() > PARALLEL
 }
 
@@ -1234,7 +1239,7 @@ fn offset(p: Vec3, axis: Vec3, h: &Bore) -> f64 {
 
 /// A bore's extent along `axis`, measured from `p`: its own extent, turned round when its axis
 /// points the other way.
-fn extent(h: &Bore, p: Vec3, axis: Vec3) -> (f64, f64) {
+pub(crate) fn extent(h: &Bore, p: Vec3, axis: Vec3) -> (f64, f64) {
     let base = (h.point - p).dot(axis);
     let d = h.axis.dot(axis);
     // A bore's ends land on the line at its own axial step times how much of its axis
@@ -1247,7 +1252,7 @@ fn extent(h: &Bore, p: Vec3, axis: Vec3) -> (f64, f64) {
 /// the perpendicular distance from `a`'s line to `b`'s, at each bore's two ends. Skewed
 /// lines drift apart along the axis, so one measurement at a frame origin can read tight
 /// while the bores sit apart; exactly parallel lines measure the same at every end.
-fn apart(a: &Bore, b: &Bore) -> f64 {
+pub(crate) fn apart(a: &Bore, b: &Bore) -> f64 {
     let (b0, b1) = extent(b, a.point, a.axis);
     let at = |s: f64| {
         let w = a.point + a.axis * s - b.point;

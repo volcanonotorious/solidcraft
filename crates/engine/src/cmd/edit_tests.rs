@@ -7080,3 +7080,102 @@ fn editing_a_chamfers_angle_beside_its_second_distance_is_refused_not_ignored() 
     let error = s.execute("timeline.edit", &json!({"feature": "Ch", "set": {"distance2": "1"}})).unwrap_err().to_string();
     assert!(error.contains("not both"), "{error}");
 }
+
+/// #18102: any face of a hole selects the whole hole, from the exact faces: a counterbored blind
+/// hole is its two walls, the step between them and the drill point. `same_size` adds the holes
+/// with the same diameters, `all` every round hole of the body, and the ranges narrow both; a call
+/// with no hole to select leaves the selection as it was.
+#[cfg(feature = "solidcore")]
+#[test]
+fn select_hole_faces_takes_whole_holes() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name": "Block", "length": 80, "width": 40, "height": 20}));
+    // Two counterbored holes 6 mm wide with a drill point, one shallower than the other.
+    for (x, depth) in [(10, 12), (25, 15)] {
+        run(
+            &mut s,
+            "solid.hole",
+            json!({"position": [x, 20, 20], "type": "counterbore", "diameter": 6, "cb_diameter": 11, "cb_depth": 4, "depth": depth, "tip_angle": "118 deg"}),
+        );
+    }
+    // A countersunk through hole, and a plain one of the counterbored holes' drilled size.
+    run(&mut s, "solid.hole", json!({"position": [45, 20, 20], "type": "countersink", "diameter": 5, "cs_diameter": 10, "cs_angle": "90 deg"}));
+    run(&mut s, "solid.hole", json!({"position": [65, 20, 20], "diameter": 6}));
+    let history = (s.undo.len(), s.redo.len());
+
+    let kinds = |s: &Session, faces: &Value| {
+        let state = s.world_state().unwrap();
+        let body = &state.body("Block").unwrap().body;
+        let mut kinds: Vec<&str> = faces
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| match crate::kernel::face_surface(body, f.as_u64().unwrap() as usize) {
+                Some(crate::kernel::FaceSurface::Plane { .. }) => "plane",
+                Some(crate::kernel::FaceSurface::Cylinder { .. }) => "cylinder",
+                Some(crate::kernel::FaceSurface::Cone { .. }) => "cone",
+                _ => "other",
+            })
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds.join(" ")
+    };
+    let sizes = |r: &Value| r["holes"].as_array().unwrap().iter().map(|h| h["diameters"].as_array().unwrap().len()).collect::<Vec<_>>();
+
+    // From the counterbore's step: the wall above it, the wall below it and the drill point.
+    run(&mut s, "select.set", json!({"items": [{"type": "face", "body": "Block", "point": [14.5, 20, 16]}]}));
+    let r = run(&mut s, "select.hole_faces", json!({}));
+    let first = &r["holes"][0];
+    assert_eq!((r["holes"].as_array().unwrap().len(), kinds(&s, &first["faces"]).as_str()), (1, "cone cylinder plane"), "{r}");
+    assert_eq!(r["selected"].as_u64().unwrap() as usize, first["faces"].as_array().unwrap().len(), "{r}");
+    assert!((first["diameters"][0].as_f64().unwrap() - 6.0).abs() < 1e-6 && (first["diameters"][1].as_f64().unwrap() - 11.0).abs() < 1e-6, "{r}");
+    let shallow = first["depth"].as_f64().unwrap();
+    assert!(s.selection.iter().all(|x| matches!(x, Sel::Face { body, .. } if body == "Block")), "{:?}", s.selection);
+    assert_eq!(history, (s.undo.len(), s.redo.len()), "selecting is not an undo step");
+
+    // The same size: the deeper counterbored hole too, not the plain hole of the drilled size.
+    let r = run(&mut s, "select.hole_faces", json!({"which": "same_size"}));
+    assert_eq!(sizes(&r), [2, 2], "{r}");
+    let deep = r["holes"].as_array().unwrap().iter().map(|h| h["depth"].as_f64().unwrap()).fold(0.0, f64::max);
+    assert!((deep - shallow - 3.0).abs() < 1e-6, "{r}");
+
+    // Every hole of the body; the ranges take the narrowest diameter and the depth.
+    run(&mut s, "select.set", json!({"items": [{"type": "body", "name": "Block"}]}));
+    assert_eq!(run(&mut s, "select.hole_faces", json!({"which": "all"}))["holes"].as_array().unwrap().len(), 4);
+    let r = run(&mut s, "select.hole_faces", json!({"body": "Block", "which": "all", "diameter": {"max": 5}}));
+    assert_eq!((r["holes"].as_array().unwrap().len(), kinds(&s, &r["holes"][0]["faces"]).as_str()), (1, "cone cylinder"), "{r}");
+    // Two holes go through the block's 20 mm.
+    let r = run(&mut s, "select.hole_faces", json!({"body": "Block", "which": "all", "depth": {"min": 20}}));
+    assert_eq!(r["holes"].as_array().unwrap().len(), 2, "{r}");
+    // `add` keeps what was selected, each face once.
+    let through = s.selection.len();
+    run(&mut s, "select.hole_faces", json!({"body": "Block", "which": "all", "add": true}));
+    let all = s.selection.len();
+    assert!(all > through, "{all} {through}");
+    assert_eq!(run(&mut s, "select.hole_faces", json!({"body": "Block", "which": "all"}))["selected"].as_u64(), Some(all as u64));
+
+    // The block's top is no hole's face, though every hole opens on it.
+    run(&mut s, "select.set", json!({"items": [{"type": "face", "body": "Block", "point": [1, 1, 20]}]}));
+    let Some(Sel::Face { index: top, .. }) = s.selection.first().cloned() else { panic!("{:?}", s.selection) };
+    let selected = s.selection.clone();
+    for params in [
+        json!({}),
+        json!({"which": "same_size"}),
+        json!({"body": "Block", "faces": [top]}),
+        json!({"faces": [top]}),
+        json!({"body": "Block", "faces": []}),
+        json!({"body": "Block", "faces": [u64::MAX]}),
+        json!({"body": "Missing", "which": "all"}),
+        json!({"body": "Block", "which": "all", "diameter": {"min": 50}}),
+        json!({"body": "Block", "which": "all", "diameter": {"min": 5, "max": 4}}),
+        json!({"body": "Block", "which": "all", "depth": {"min": -1}}),
+        json!({"body": "Block", "which": "every"}),
+        json!({"body": "Block", "extra": true}),
+        json!([]),
+    ] {
+        assert!(s.execute("select.hole_faces", &params).is_err(), "{params}");
+        assert_eq!(s.selection, selected, "{params}");
+    }
+    assert!(!crate::cmd::hole_faces::selected_face_in_hole(&s));
+}

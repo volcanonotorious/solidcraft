@@ -151,6 +151,14 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, _bodies: &[String]
             }
         }
         "ui.tangentChain" => tangent_chain(app),
+        // How many holes there were, which the count of selected faces doesn't say.
+        "select.hole_faces" => match app.run("select.hole_faces", if p.is_null() { json!({}) } else { p.clone() }) {
+            Ok(done) => {
+                let count = done.get("holes").and_then(Value::as_array).map_or(0, Vec::len);
+                app.set_status(tr!(app, "ui.holes_selected", count = &count.to_string()), false);
+            }
+            Err(why) => app.set_status(why, true),
+        },
         "ui.clear" => drop(app.run("select.clear", json!({}))),
         // One command for the whole selection: all fixed unless all already are.
         "ui.fix" => drop(app.run("sketch.constraint.fix", json!({ "entities": strs(p, "entities") }))),

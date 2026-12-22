@@ -357,6 +357,8 @@ pub struct MenuState {
     pub section_plane: Option<u64>,
     /// The face under the cursor when the viewport menu opened: Section View cuts on its plane.
     pub face: Option<Sel>,
+    /// The viewport menu opened with a face of a round hole selected: it offers the hole's faces.
+    pub(crate) on_hole: bool,
     /// The sketch of the profile under the cursor when the viewport menu opened. With several
     /// profiles selected, the sketch entries of the menu act on this one (#22106).
     pub(crate) profile_sketch: Option<u64>,
@@ -1647,6 +1649,10 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
             v.push(cmd(app, "solid.press_pull", "Press Pull"));
         }
         v.push(cmd(app, "select.boundary", "Select Boundary"));
+        if app.menu.on_hole {
+            v.push(cmd(app, "select.hole_faces", "Select Hole Faces"));
+            v.push(act("select.hole_faces", tr!(app, "ui.select_holes_same_size"), "select").with(json!({ "which": "same_size" })));
+        }
         v.push(cmd(app, "inspect.measure", "Measure"));
         // What cannot act on these faces is left out; Repeat stays, greyed (#28162).
         v.retain(|i| i.enabled || i.is_sep() || i.id == "ui.repeat");
@@ -1918,6 +1924,7 @@ fn body_items(app: &SolveApp, bodies: &[String], browser: bool) -> Vec<Item> {
         let solid = crate::open_meshing::session_world(&app.session).body(&b).is_some_and(|m| !m.body.is_mesh());
         if solid {
             v.push(cmd(app, "body.remove_history", "Remove History").with(json!({ "body": b })).on(!locked));
+            v.push(act("select.hole_faces", tr!(app, "ui.select_all_holes"), "select").with(json!({ "body": b, "which": "all" })));
         }
         // A part the modelling kernel refuses or flags as needing repair can be repaired.
         if crate::open_meshing::session_world(&app.session).body(&b).is_some_and(|m| crate::refused_part::needs_repair(&app.session.model, m)) {
@@ -3834,6 +3841,8 @@ pub fn open(app: &mut SolveApp, at: Pos2, held: crate::tool_modifiers::Held) {
             }
         }
     }
+    // Asked once here, not by the rows, which are made again every frame.
+    app.menu.on_hole = app.session.active_sketch.is_none() && solidcraft_engine::cmd::hole_faces::selected_face_in_hole(&app.session);
     open_for(app, at, Target::Viewport);
 }
 
@@ -4702,6 +4711,38 @@ mod tests {
         let faces: Vec<usize> =
             h.app.session.selection.iter().filter_map(|s| if let Sel::Face { index, .. } = s { Some(*index) } else { None }).collect();
         assert_eq!(faces, [1, 2, 3, 4, 5]);
+    }
+
+    /// #18102: a right-click on a hole's wall offers the whole hole and the holes of its size, and a
+    /// body offers all its holes; each says how many it selected. The block's own faces offer none.
+    #[test]
+    fn a_hole_s_face_offers_the_whole_hole() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length":60,"width":40,"height":20,"body_name":"A"})).unwrap();
+        for (x, d) in [(10, 6), (25, 6), (45, 8)] {
+            h.app.run("solid.hole", json!({"position":[x,20,20],"diameter":d,"depth":12})).unwrap();
+        }
+        let at = egui::pos2(300.0, 300.0);
+        let menu = |h: &mut crate::scenario::Harness, point: [f64; 3]| {
+            h.app.run("select.set", json!({"items":[{"type":"face","body":"A","point":point}]})).unwrap();
+            open(&mut h.app, at, crate::tool_modifiers::Held::default());
+            items(&h.app, &Target::Viewport).into_iter().filter(|i| i.id == "select.hole_faces").collect::<Vec<_>>()
+        };
+        assert!(menu(&mut h, [1.0, 1.0, 20.0]).is_empty(), "the block's top is no hole's face");
+        // The floor of the first hole: the hole is its wall and its floor.
+        let rows = menu(&mut h, [10.0, 20.0, 8.0]);
+        assert_eq!(rows.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Select Hole Faces", "Select Holes of This Size"]);
+        let faces = |h: &crate::scenario::Harness| h.app.session.selection.iter().filter(|s| matches!(s, Sel::Face { .. })).count();
+        let says = |h: &crate::scenario::Harness, end: &str| h.app.status.as_ref().is_some_and(|(text, _, error)| text.ends_with(end) && !error);
+        run_item(&mut h.app, &rows[0], at);
+        let one = faces(&h);
+        assert!(one >= 2 && says(&h, ": 1"), "{one} {:?}", h.app.status);
+        run_item(&mut h.app, &rows[1], at);
+        assert!(faces(&h) == 2 * one && says(&h, ": 2"), "{:?}", h.app.status);
+        let body = items(&h.app, &Target::Body { name: "A".into() });
+        run_item(&mut h.app, body.iter().find(|i| i.id == "select.hole_faces").expect("a solid body offers its holes"), at);
+        assert!(faces(&h) == 3 * one && says(&h, ": 3"), "{:?}", h.app.status);
     }
 
     /// #20660: a point's distance from a construction line offers Toggle Radius / Diameter; the
