@@ -363,8 +363,9 @@ pub(crate) fn fields<'a>(doc: &Document, kind: &'a mut crate::dialogs::Kind) -> 
             _ => vec![],
         },
         D::Sheet(k) => match k {
-            Sm::Flange { height, radius, distance, relief_size, offset, ends, own, segments, .. } => {
-                let mut values = vec![height, radius, distance, relief_size, offset];
+            Sm::Flange { height, radius, distances, relief_size, offset, ends, own, segments, .. } => {
+                let mut values = vec![height, radius, relief_size, offset];
+                values.extend(distances.iter_mut());
                 values.extend(ends.iter_mut());
                 values.extend(own.iter_mut().map(|(_, _, height)| height));
                 for (_, list) in segments {

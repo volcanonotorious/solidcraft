@@ -3393,6 +3393,11 @@ pub enum FeatureKind {
         /// Apply the contour distance on both sides of the sketch plane (twice the total width).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         symmetric: bool,
+        /// Two Sides: the width on the other side of the sketch plane from `distance`. Never with
+        /// `symmetric`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Distance 2")]
+        distance2: Option<Expr>,
         /// Material on the other side of the chain.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flip: bool,

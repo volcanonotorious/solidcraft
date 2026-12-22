@@ -542,7 +542,8 @@ sheet_base
 sheet_contour
   inputs:
     Distance = contour.distance (Length)
-  expressions: contour.distance
+    Distance 2 = contour.distance2 (Length)
+  expressions: contour.distance, contour.distance2
 sheet_flange
   inputs:
     Height = flange.height (Length)

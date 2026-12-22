@@ -1316,6 +1316,89 @@ fn contour_flange_orientation_thickness_width_direction_and_radius() {
     }
 }
 
+/// A contour flange on two sides (#31453): 50 mm along the sketch's normal and 20 the other way, so
+/// the sheet spans −20 to 50, is 70 wide folded and flat, and its metal is 70/50 of the one-sided
+/// flange's. Other side (`reverse`) swaps the two, and Flip changes neither.
+#[test]
+fn contour_flange_runs_a_distance_of_its_own_on_each_side() {
+    let pts = [[0.0, 0.0], [40.0, 0.0], [40.0, -30.0]];
+    let one = volume(&mut options_contour_session(&pts, 50.0, json!({})));
+    for (extra, want) in [
+        (json!({"distance2": "20 mm"}), (-20.0, 50.0)),
+        (json!({"distance2": 20, "symmetric": false, "flip": true}), (-20.0, 50.0)),
+        (json!({"distance2": 20, "reverse": true}), (-50.0, 20.0)),
+        (json!({"distance2": null}), (0.0, 50.0)),
+    ] {
+        let mut s = options_contour_session(&pts, 50.0, extra.clone());
+        let b = bbox(&mut s);
+        let at = |end: &str| b[end][1].as_f64().unwrap_or(f64::NAN);
+        assert!((at("min") - want.0).abs() < 1e-8 && (at("max") - want.1).abs() < 1e-8, "{extra}: {b}");
+        let width = want.1 - want.0;
+        let f = flat(&mut s);
+        let sides = [0, 1].map(|i| f["flat_size_mm"][i].as_f64().unwrap_or(f64::NAN));
+        assert!(sides.iter().any(|side| (side - width).abs() < 1e-6), "{extra}: {sides:?}");
+        // Flip puts the material inside the corner instead of outside it, so only the others
+        // share the one-sided flange's section.
+        if extra.get("flip").is_none() {
+            assert!(rel(volume(&mut s), one * width / 50.0) < 1e-9, "{extra}: {} against {one}", volume(&mut s));
+        }
+    }
+}
+
+/// The second distance follows a parameter, is kept in the design file, and leaves with an edit
+/// that makes the flange one-sided or symmetric. What can't be built is refused with the design
+/// left as it was: a second distance beside `symmetric`, blank, of no length, or not above 0.
+#[test]
+fn contour_flange_second_distance_is_an_input_that_saves_edits_and_refuses() {
+    let pts = [[0.0, 0.0], [40.0, 0.0], [40.0, -30.0]];
+    let span = |s: &mut Session| {
+        let b = bbox(s);
+        [&b["min"][1], &b["max"][1]].map(|v| (v.as_f64().unwrap_or(f64::NAN) * 1e6).round() / 1e6)
+    };
+    let mut s = options_contour_session(&pts, 50.0, json!({}));
+    run(&mut s, "parameters.add", json!({"name": "back", "expression": "20 mm"}));
+    let id = s.doc.features.last().map(|f| f.id).unwrap_or_default();
+    let edit = |s: &mut Session, extra: Value| {
+        let mut p = json!({"type": "contour", "sketch": "Contour", "curves": ["l1", "l2"], "distance": 50});
+        if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {
+            p.extend(extra.clone());
+        }
+        s.execute("timeline.redefine", &json!({"feature": id, "command": "sheet.flange", "params": p}))
+    };
+    edit(&mut s, json!({"distance2": "back"})).unwrap();
+    assert_eq!(span(&mut s), [-20.0, 50.0]);
+    run(&mut s, "parameters.change", json!({"name": "back", "expression": "35 mm"}));
+    assert_eq!(span(&mut s), [-35.0, 50.0]);
+
+    let saved = s.doc.to_json();
+    let opened = crate::doc::Document::from_json(&saved).unwrap();
+    assert_eq!(opened.features.last().map(|f| &f.kind), s.doc.features.last().map(|f| &f.kind));
+    assert!(matches!(
+        opened.features.last().map(|f| &f.kind),
+        Some(crate::doc::FeatureKind::SheetContour { distance2: Some(d), symmetric: false, .. }) if d == "back"
+    ));
+
+    for (extra, why) in [
+        (json!({"distance2": 20, "symmetric": true}), "not both"),
+        (json!({"distance2": ""}), "`distance2`"),
+        (json!({"distance2": "30 deg"}), "distance2"),
+        (json!({"distance2": 0}), "second distance must be positive"),
+        (json!({"distance2": "-5 mm"}), "second distance must be positive"),
+    ] {
+        let e = match edit(&mut s, extra.clone()) {
+            Ok(v) => v.to_string(),
+            Err(e) => e.to_string(),
+        };
+        assert!(e.contains(why), "{extra}: {e}");
+        assert_eq!(s.doc.to_json(), saved, "{extra}");
+    }
+
+    edit(&mut s, json!({"symmetric": true})).unwrap();
+    assert_eq!(span(&mut s), [-50.0, 50.0]);
+    edit(&mut s, json!({})).unwrap();
+    assert_eq!(span(&mut s), [0.0, 50.0]);
+}
+
 /// A profile with a sharp corner at an arc: a 30 mm line along x, then at a right angle a quarter
 /// turn of radius 10 about (20, 0) down to (20, −10), under a rule 2 thick. The arc does not run
 /// on into the line, so at every orientation the flange meets the same limit, an arc not tangent

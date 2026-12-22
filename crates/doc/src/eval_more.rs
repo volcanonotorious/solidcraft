@@ -2120,7 +2120,7 @@ pub(super) fn sheet_eval(
             }
             Ok(())
         }
-        FeatureKind::SheetContour { sketch, curves, distance, radius, rule, orientation, symmetric, flip, reverse } => {
+        FeatureKind::SheetContour { sketch, curves, distance, radius, rule, orientation, symmetric, distance2, flip, reverse } => {
             let ss = st.sketch(sketch.0).ok_or_else(|| DocError::Unknown(format!("sketch {sketch}")))?.clone();
             // The profile as the sketch draws it, exactly, end to end, and the sketch curve each
             // of its pieces was drawn on with the piece's key, the curves put in chain order first
@@ -2130,6 +2130,21 @@ pub(super) fn sheet_eval(
             if !(w > 0.0) {
                 return Err(DocError::Invalid("the contour flange distance must be positive".into()));
             }
+            // How far the sheet runs the other way across the sketch plane.
+            let back = match distance2 {
+                Some(_) if *symmetric => {
+                    return Err(DocError::Invalid("a contour flange takes a second distance or symmetric, not both".into()));
+                }
+                Some(d) => {
+                    let back = val(vals, d, Kind::Length)?;
+                    if !(back > 0.0) {
+                        return Err(DocError::Invalid("the contour flange's second distance must be positive".into()));
+                    }
+                    back
+                }
+                None if *symmetric => w,
+                None => 0.0,
+            };
             let r = doc.sheet_rule(rule.as_deref());
             let mut rv = doc.rule_values(vals, &r)?;
             if let Some(radius) = radius {
@@ -2160,7 +2175,7 @@ pub(super) fn sheet_eval(
             // each piece pushed out along the normal is a panel of it.
             let name = new_name(st, f, 0);
             let (sheet, solid) =
-                crate::SurfaceSheet::contour(&name, &r.name, &rule, &plane, &segs, w, depth, *symmetric, *flip != *reverse, f.id, &drawn)?;
+                crate::SurfaceSheet::contour(&name, &r.name, &rule, &plane, &segs, [w, back], depth, *flip != *reverse, f.id, &drawn)?;
             st.bodies.push(new_sheet_body(name, &sheet, solid, f.id));
             st.surface_sheets.push(sheet);
             Ok(())

@@ -60,7 +60,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(concat!(
         "base: sketch + profiles? (omitted: nested outlines keep holes; rule?, flip?) | contour: sketch + curves (open chain of lines and tangent arcs) + distance; radius? (default: rule); \
          orientation?: center|side1|side2 (where the contour lies across the sheet thickness; default side1); \
-         symmetric?: bool (the distance each way across the sketch plane; total width is twice the distance); rule?, flip?, reverse? | \
+         symmetric?: bool (the distance each way across the sketch plane; total width is twice the distance); \
+         distance2?: length (two sides: the distance the other way from the sketch plane; not with symmetric); rule?, flip?, reverse? | \
          edge: edges: [[x,y,z] on top/bottom edges, or {point: [x,y,z], angle?, height?, segments?} for an edge with its own angle and height, \
          or split into 1…64 segments [{from, to, angle?, height?, flip?}] that tile the stretch the sheet still has there (from, to are \
          fractions 0…1 of it, first from 0, last to 1; consecutive segments that match make one bend)] + \
@@ -752,6 +753,17 @@ fn flange(s: &mut Session, p: &Value) -> Result<Value> {
                 Some(Value::Bool(value)) => *value,
                 Some(_) => return Err(bad(cmd, "`symmetric` must be a boolean")),
             };
+            // Given but blank is a missing value, not one side.
+            let distance2 = match p.get("distance2") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(req_expr(cmd, p, "distance2")?),
+            };
+            if let Some(d) = &distance2 {
+                if symmetric {
+                    return Err(bad(cmd, "give `distance2` (two sides) or `symmetric: true`, not both"));
+                }
+                check_expr(s, d, Kind::Length, cmd, "distance2")?;
+            }
             let rule = rule_param(s, p, cmd)?;
             add_feature(
                 s,
@@ -764,6 +776,7 @@ fn flange(s: &mut Session, p: &Value) -> Result<Value> {
                     rule,
                     orientation,
                     symmetric,
+                    distance2,
                     flip: bool_(p, "flip").unwrap_or(false),
                     reverse: bool_(p, "reverse").unwrap_or(false),
                 },
