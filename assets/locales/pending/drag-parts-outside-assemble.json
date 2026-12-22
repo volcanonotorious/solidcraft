@@ -1,0 +1,34 @@
+{
+  "en": {
+    "prefs.drag_parts_outside_assemble": "Drag parts outside Assemble mode",
+    "prefs.drag_parts_outside_assemble_tip": "A left drag on a free part moves it without entering Assemble mode. Drag from empty space, or hold Shift, Ctrl/Cmd or Alt, to draw a selection box. Off: outside the mode, a drag on a free part draws a selection box."
+  },
+  "ar": {
+    "prefs.drag_parts_outside_assemble": "سحب الأجزاء خارج وضع التجميع",
+    "prefs.drag_parts_outside_assemble_tip": "السحب بالزر الأيسر على جزء حر يحرّكه دون الدخول إلى وضع التجميع. اسحب من مساحة فارغة، أو اضغط مع الاستمرار على Shift أو Ctrl/Cmd أو Alt، لرسم مربع تحديد. عند الإيقاف: خارج هذا الوضع يرسم السحب على جزء حر مربع تحديد."
+  },
+  "de": {
+    "prefs.drag_parts_outside_assemble": "Teile außerhalb des Zusammenbaumodus ziehen",
+    "prefs.drag_parts_outside_assemble_tip": "Ziehen mit der linken Maustaste verschiebt ein freies Teil, ohne den Zusammenbaumodus zu starten. Ziehen Sie von einer leeren Stelle aus oder halten Sie Umschalt, Strg/Cmd oder Alt gedrückt, um einen Auswahlrahmen aufzuziehen. Aus: Außerhalb des Modus zieht das Ziehen an einem freien Teil einen Auswahlrahmen auf."
+  },
+  "he": {
+    "prefs.drag_parts_outside_assemble": "גרירת חלקים מחוץ למצב הרכבה",
+    "prefs.drag_parts_outside_assemble_tip": "גרירה בלחצן השמאלי על חלק חופשי מזיזה אותו בלי להיכנס למצב הרכבה. גרור משטח ריק, או החזק Shift, ‏Ctrl/Cmd או Alt, כדי לצייר תיבת בחירה. כבוי: מחוץ למצב, גרירה על חלק חופשי מציירת תיבת בחירה."
+  },
+  "ja": {
+    "prefs.drag_parts_outside_assemble": "アセンブルモード以外でも部品をドラッグ",
+    "prefs.drag_parts_outside_assemble_tip": "拘束のない部品を左ドラッグすると、アセンブルモードに入らずに移動できます。何もない場所からドラッグするか、Shift、Ctrl/Cmd、Alt のいずれかを押しながらドラッグすると、選択ボックスを描きます。オフ：モード以外では、拘束のない部品をドラッグすると選択ボックスを描きます。"
+  },
+  "ko": {
+    "prefs.drag_parts_outside_assemble": "조립 모드 밖에서도 부품 끌기",
+    "prefs.drag_parts_outside_assemble_tip": "자유로운 부품을 왼쪽 버튼으로 끌면 조립 모드에 들어가지 않고도 움직입니다. 빈 곳에서 끌거나 Shift, Ctrl/Cmd 또는 Alt를 누른 채 끌면 선택 상자를 그립니다. 끔: 모드 밖에서 자유로운 부품을 끌면 선택 상자를 그립니다."
+  },
+  "vi": {
+    "prefs.drag_parts_outside_assemble": "Kéo chi tiết ngoài chế độ lắp ráp",
+    "prefs.drag_parts_outside_assemble_tip": "Kéo chuột trái trên một chi tiết tự do sẽ di chuyển nó mà không cần vào chế độ lắp ráp. Kéo từ chỗ trống, hoặc giữ Shift, Ctrl/Cmd hay Alt, để vẽ khung chọn. Tắt: ngoài chế độ này, kéo trên một chi tiết tự do sẽ vẽ khung chọn."
+  },
+  "zh": {
+    "prefs.drag_parts_outside_assemble": "在装配模式之外拖动零件",
+    "prefs.drag_parts_outside_assemble_tip": "按住左键拖动自由零件即可移动它，无需进入装配模式。从空白处拖动，或按住 Shift、Ctrl/Cmd 或 Alt 拖动，可绘制选择框。关闭时：在该模式之外拖动自由零件会绘制选择框。"
+  }
+}

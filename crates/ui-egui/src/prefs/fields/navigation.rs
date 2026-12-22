@@ -21,6 +21,9 @@ macro_rules! navigation_preferences {
             browser_scroll_wheel: BrowserScrollWheel = BrowserScrollWheel::Automatic, PAGE_NAVIGATION;
             /// The browser's one-time question to make a smooth mouse wheel zoom was answered "don't ask again".
             browser_wheel_hint_dismissed: bool = false, PAGE_NAVIGATION;
+            /// A left drag on a free part moves it without entering Assemble mode, as it did before 0.60
+            /// (#30826). Off by default: outside the mode the drag draws a selection box.
+            drag_parts_outside_assemble: bool = false, PAGE_NAVIGATION => check_id_help("prefs.drag_parts_outside_assemble", "prefs.drag_parts_outside_assemble_tip");
             /// Opt in to rotation through both poles with roll, without the Shift axis-snap spring.
             /// Independent of mouse bindings; false also preserves existing saved presets' behavior.
             free_orbit: bool = false, PAGE_NAVIGATION;

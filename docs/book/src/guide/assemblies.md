@@ -70,7 +70,7 @@ components. Any number of parts may be grounded, or none; opening a design never
 anything. A grounded part refuses Move until it is ungrounded, and `component.create` takes
 `grounded: true` or `false` to choose for itself.
 
-**Assemble mode: drag and spin parts into place.** Parts move loosely only in Assemble mode, so an
+**Assemble mode: drag and spin parts into place.** By default, parts move loosely only in Assemble mode, so an
 assembly never moves when you didn't mean it to. Click **Assemble › Assemble Mode › Start**: the
 ribbon opens an **Assemble Mode** tab, as a sketch opens the Sketch tab, with Joint, Rigid Group,
 As-built Joint, Ground, Move, Explode and Drive, and **Finish** and **Cancel** at its right end where
@@ -82,7 +82,10 @@ planes, sheet metal, Forms) are greyed with "Finish Assemble first"; components,
 the view, drawings and rendering still work. Outside the mode, a drag on a free part draws a
 selection box, and Move, Align and Joints still place parts from anywhere. A part that joints hold
 to something grounded still drags along its joints outside the mode: a hinge swings and a slider
-slides, so it never leaves its place. In the mode, Alt + left
+slides, so it never leaves its place. To move free parts by dragging without the mode, turn on
+**Preferences › Navigation › Drag parts outside Assemble mode** (off by default). The drag then
+moves the placement just inside the active component, without the mode's snapping. A drag from empty
+space, or with Shift, Ctrl (Cmd) or Alt held, still draws a selection box. In the mode, Alt + left
 drag on a free part turns it about one steady axis: the world axis that points most at you, through
 the part's centre. Hold Shift too (Shift + Alt) to turn it about the face you grabbed: a flat
 face's normal through its centre, or a round face's own axis. The turn ring shows the axis and the
