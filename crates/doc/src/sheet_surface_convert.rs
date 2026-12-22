@@ -4906,8 +4906,8 @@ impl SurfaceSheet {
     /// other face): each surface lies that far from the profile on the side away from the
     /// material, so a drawn line's panel is the line shifted, a drawn arc's roll has its radius
     /// less or more by it, and the virtual sharp of two lines is where their shifted lines meet,
-    /// while the bends' setbacks follow from the surfaces. `symmetric` takes `width` each way
-    /// across the plane, twice the width in all.
+    /// while the bends' setbacks follow from the surfaces. `sides` is how far the sheet runs
+    /// along the plane's normal and how far the other way (0 for a flange on one side).
     #[allow(clippy::too_many_arguments)]
     pub fn contour(
         body: &str,
@@ -4915,9 +4915,8 @@ impl SurfaceSheet {
         rule: &ConvertRule,
         plane: &Plane,
         segs: &[Seg2],
-        width: f64,
+        sides: [f64; 2],
         depth: f64,
-        symmetric: bool,
         flip: bool,
         feature: u64,
         curves: &[(String, String)],
@@ -4950,9 +4949,10 @@ impl SurfaceSheet {
             return err("the contour flange's profile lies outside the sheet's thickness");
         }
         let segs = &*offset_profile(segs, depth, rule.thickness, flip)?;
-        // A symmetric flange runs `width` each way across the plane: from a plane a width back.
-        let back = Plane { origin: plane.origin - plane.normal() * width, x: plane.x, y: plane.y };
-        let (plane, width) = if symmetric { (&back, width * 2.0) } else { (plane, width) };
+        // The whole width runs one way, from a plane as far back as the sheet goes on that side.
+        let [ahead, back] = sides;
+        let width = ahead + back;
+        let plane = &Plane { origin: plane.origin - plane.normal() * back, x: plane.x, y: plane.y };
         let normal = plane.normal();
         let side = if flip { -1.0 } else { 1.0 };
         // Where a joint between two pieces runs, as heights above the plane: up its normal, or

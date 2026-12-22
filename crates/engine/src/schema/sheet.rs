@@ -598,6 +598,10 @@ pub struct FlangeParams {
     /// Default: false.
     #[serde(default)]
     pub symmetric: Option<bool>,
+    /// Contour: how far the flange also runs the other way from the sketch plane, positive (two
+    /// sides, `distance` plus this in all). Not with `symmetric`. Default: one side.
+    #[serde(default)]
+    pub distance2: Option<LengthExpr>,
     /// Edge: the edges that get a flange.
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "FlangeEdges")]

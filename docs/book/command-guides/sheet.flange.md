@@ -26,7 +26,9 @@ solid edge does not become a sheet metal edge just by selecting Flange.
 | Position | Places the flange relative to the selected edge. The preview shows which material remains inside or outside the original outline. |
 | Flip | Bends toward the other side of the sheet. |
 | Corner Relief Shape and size | Use the rule's setting or override relief between edge flanges of this feature. These overrides are not available for base or contour flanges. |
-| Distance | Sets the length of a contour flange's extrusion along the open sketch. |
+| Distance | Sets how far a contour flange runs from the plane of its open sketch. |
+| Direction | For a contour flange. **One Side** runs Distance from the sketch plane. **Two Sides** adds **Distance 2**, a length of its own the other way. **Symmetric** runs Distance each way, twice as wide in all. |
+| Other side | Turns a contour flange to the other side of the sketch plane; with Two Sides it swaps the two distances. |
 
 #### Try it: two sides of a tray
 

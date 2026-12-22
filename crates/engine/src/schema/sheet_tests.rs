@@ -59,6 +59,7 @@ fn schemas_and_the_key_check_agree() {
             "corners",
             "curves",
             "distance",
+            "distance2",
             "edges",
             "end_extension",
             "end_setback",

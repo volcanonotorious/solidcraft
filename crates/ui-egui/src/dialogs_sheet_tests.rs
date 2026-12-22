@@ -286,13 +286,49 @@ fn contour_flange_options_round_trip_through_feature_editing() {
     let edit = edit_dialog(&app, feature.id, None).unwrap();
     assert!(matches!(
         &edit.kind,
-        Kind::Sheet(Sm::Flange { ty: 2, radius, orientation: 2, symmetric: true, .. }) if radius == "1.5 mm"
+        Kind::Sheet(Sm::Flange { ty: 2, radius, orientation: 2, direction: CONTOUR_SYMMETRIC, .. }) if radius == "1.5 mm"
     ));
     let commands = apply_commands(&app, &edit).unwrap();
     assert_eq!(commands[0].0, "timeline.redefine");
     assert_eq!(commands[0].1["params"]["orientation"], "side2");
     assert_eq!(commands[0].1["params"]["symmetric"], true);
     assert_eq!(commands[0].1["params"]["radius"], "1.5 mm");
+}
+
+/// Two Sides (#31453): choosing it shows Distance 2 and sends it, Edit Feature reopens the flange
+/// with both distances, and going back to One Side sends no second distance.
+#[test]
+fn a_two_sided_contour_flange_is_made_and_edited_in_the_dialog() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, -1]}, "name": "Contour"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[0, 0], [40, 0], [40, -30]], "ids": ["l1", "l2"]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("sheet.flange", json!({"type": "contour", "sketch": "Contour", "curves": ["l1", "l2"], "distance": "20 mm"})).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    h.app.edit_feature(id);
+    h.frames(3);
+    assert!(crate::scenario::handle_at("dialog:Distance 2").is_none(), "One Side has one distance");
+
+    crate::test_support::click(&mut h, "dialog:Direction");
+    crate::test_support::click(&mut h, "dialog:Direction:Two Sides");
+    assert!(crate::scenario::handle_at("dialog:Distance 2").is_some(), "Two Sides shows Distance 2");
+    let Some(Kind::Sheet(Sm::Flange { direction, distance2, .. })) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("flange dialog") };
+    assert_eq!(*direction, CONTOUR_TWO_SIDES);
+    *distance2 = "7 mm".into();
+    let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    assert_eq!((&commands[0].1["params"]["distance2"], &commands[0].1["params"]["symmetric"]), (&json!("7 mm"), &json!(false)));
+    h.app.dialog = None;
+    run_all(&mut h.app, commands);
+    let body = h.app.session.model.state().bodies.last().map(|b| b.body.clone()).unwrap();
+    let bounds = solidcraft_engine::kernel::measure(&body).unwrap().bbox;
+    assert!((bounds.min.y + 7.0).abs() < 1e-9 && (bounds.max.y - 20.0).abs() < 1e-9, "{bounds:?}");
+
+    let mut edit = edit_dialog(&h.app, id, None).unwrap();
+    let Kind::Sheet(Sm::Flange { direction, distance, distance2, .. }) = &mut edit.kind else { panic!("flange dialog") };
+    assert_eq!((*direction, distance.as_str(), distance2.as_str()), (CONTOUR_TWO_SIDES, "20 mm", "7 mm"));
+    *direction = 0;
+    let commands = apply_commands(&h.app, &edit).unwrap();
+    assert!(commands[0].1["params"].get("distance2").is_none(), "{commands:?}");
 }
 
 /// A contour flange saved before it had an orientation, with Other side ticked: Edit Feature
@@ -314,7 +350,7 @@ fn an_older_other_side_contour_flange_stays_put_through_editing() {
     let before = bounds(&app);
 
     let edit = edit_dialog(&app, feature.id, None).unwrap();
-    assert!(matches!(&edit.kind, Kind::Sheet(Sm::Flange { ty: 2, reverse: true, flip: false, orientation: 1, symmetric: false, .. })));
+    assert!(matches!(&edit.kind, Kind::Sheet(Sm::Flange { ty: 2, reverse: true, flip: false, orientation: 1, direction: 0, .. })));
     let commands = apply_commands(&app, &edit).unwrap();
     assert_eq!(commands[0].1["params"]["reverse"], true);
     assert_eq!(commands[0].1["params"]["flip"], false);
