@@ -1,0 +1,10 @@
+{
+  "en": { "search.pinned": "Pinned" },
+  "ar": { "search.pinned": "المثبّتة" },
+  "de": { "search.pinned": "Angeheftet" },
+  "he": { "search.pinned": "מוצמדים" },
+  "ja": { "search.pinned": "固定した項目" },
+  "ko": { "search.pinned": "고정됨" },
+  "vi": { "search.pinned": "Đã ghim" },
+  "zh": { "search.pinned": "已固定" }
+}

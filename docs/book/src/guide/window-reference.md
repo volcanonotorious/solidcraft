@@ -428,13 +428,20 @@ first, errors in red, each line selectable, with **Copy all** for a bug report.
 
 Click the ribbon search field or press S to open the search popup
 below it. Results group commands by their ribbon path and show matching features and user
-parameters from this design. With an empty query, recent commands appear first, followed by
-pinned commands in the Commands group. Up/Down
+parameters from this design. With an empty query, the commands you pinned appear first, as icons,
+followed by recent commands. The arrow keys
 choose, Enter runs, Tab fills the selected name, and Esc closes. A feature opens its existing
 editor; a parameter opens Change Parameters filtered to its name. To run with explicit values,
 enter an id and JSON object, for example `solid.extrude {"distance": 20}`. The popup validates
 JSON as you type and shows parser errors. Shift+Enter runs it and keeps the popup open.
 Right-click a command for its existing pin and toolbar actions.
+
+With commands pinned, S opens the popup at the cursor instead, showing just their icons under the
+search field. Click one to start it, or type to search as usual. To pin a command, right-click it in
+the results, on the ribbon or in a panel's menu and choose **Pin to Shortcuts**; the same menu unpins
+it. Drag an icon to reorder them. A sketch shows the sketch tools you pinned and the model shows the
+others; Inspect, Manage and View commands show in both. With none pinned for where you are, or with
+the search set to open centred over the view, S opens it in its usual place.
 
 ## Graphics and display
 

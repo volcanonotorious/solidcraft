@@ -27,6 +27,26 @@ impl<'a> CommandRow<'a> {
         !self.row.cells.is_empty()
     }
 
+    /// The command as a pinned icon instead of a row.
+    pub fn show_pinned(&self, ui: &mut Ui, highlighted: bool, dim: bool) -> Response {
+        let label = resolve(&self.action.label);
+        let icon = self.action.icon.as_ref().map_or("", |icon| icon.0.as_str());
+        let mut item = MenuItem::new(self.command, &label, icon);
+        item.enabled = self.enabled();
+        item.highlighted = highlighted;
+        item.shortcut = self.action.shortcut.as_deref().unwrap_or_default();
+        let response = ui
+            .scope(|ui| {
+                if dim {
+                    ui.set_opacity(0.35);
+                }
+                item.pinned_cell(ui)
+            })
+            .inner;
+        solidcraft_ui_registry::publish_target(&format!("search:pinned:{}", self.command), response.rect);
+        response
+    }
+
     pub fn show(&self, ui: &mut Ui, query: &str, highlighted: bool, dim: bool) -> Response {
         let label = resolve(&self.action.label);
         let icon = self.action.icon.as_ref().map_or("", |icon| icon.0.as_str());
