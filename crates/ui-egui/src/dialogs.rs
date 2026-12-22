@@ -700,6 +700,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             /// Surface tools and Split Face (`dialogs_surface`).
             Surface(crate::dialogs_surface::Surf),
             SaveMesh(crate::dialogs_save_mesh::SaveMesh),
+            /// Select Similar (`dialogs_select_similar`): it changes the selection, not the design.
+            SelectSimilar(Box<crate::dialogs_select_similar::SelectSimilar>),
             /// The Custom View Navigator panel (`view_gizmo`): the app's navigator, not the design.
             ViewNavigator(crate::view_gizmo::Form),
             UrdfExport(crate::dialogs_urdf::UrdfExport),
@@ -2042,6 +2044,7 @@ impl Dialog {
                     .or_else(|| crate::dialogs_sheet::start(app, id))
                     .or_else(|| crate::dialogs_surface::start(app, id))
                     .or_else(|| crate::dialogs_save_mesh::start(app, id))
+                    .or_else(|| crate::dialogs_select_similar::start(app, id))
                     .or_else(|| crate::dialogs_view_dxf::start(app, id))
                     .or_else(|| crate::view_gizmo::start(app, id))
                     .or_else(|| crate::dialogs_plastic::start(app, id))
@@ -3104,6 +3107,12 @@ impl Dialog {
     pub(crate) fn highlighted(&self, s: &Session) -> Vec<Sel> {
         if let Some(faces) = self.shell_faces(s) {
             return faces.to_vec();
+        }
+        // Select Similar lights what OK would select, the pick among them.
+        if let Kind::SelectSimilar(k) = &self.kind
+            && !k.matches().is_empty()
+        {
+            return k.matches().to_vec();
         }
         // A tool feature's Target Bodies are lit only while that input is the one being picked:
         // lit the rest of the time, the whole target drew blue over the sketch being extruded
@@ -5276,6 +5285,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::Sheet(k) => k.title(),
         Kind::Surface(k) => k.title(),
         Kind::SaveMesh(_) => "SAVE AS MESH",
+        Kind::SelectSimilar(_) => "cmd.select_similar",
         Kind::UrdfExport(_) => "Export URDF",
         Kind::SdfExport(_) => "cmd.file.export_sdf",
         Kind::StepExport { .. } => "cmd.file.export_step",
@@ -7605,6 +7615,16 @@ fn update_measure(app: &SolveApp, d: &mut Dialog) {
     }
 }
 
+/// Find Select Similar's matches again when its pick, its choices or the design changed. The view
+/// is drawn before the dialog, so new matches are lit in the next frame.
+fn update_similar(app: &SolveApp, d: &mut Dialog, ctx: &egui::Context) {
+    if let Kind::SelectSimilar(k) = &mut d.kind
+        && crate::dialogs_select_similar::update(app, k, &d.inputs)
+    {
+        ctx.request_repaint();
+    }
+}
+
 /// Which distance of a pair the Measure panel shows (and the canvas draws).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -8119,6 +8139,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     d.sync_thread(&app.session);
     d.sync_material(&app.session);
     update_measure(app, &mut d);
+    update_similar(app, &mut d, ctx);
     update_fill_cells(app, &mut d);
     // A refused OK's error is about the inputs it ran with (#641). Once a value (in the dialog,
     // or on the canvas, which the viewport applied earlier this frame), a pick or the design (a
@@ -8209,6 +8230,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Kind::ScaleInk { .. } | Kind::EditInk(_) => apply_commands(app, &d).is_ok(),
         Kind::Material { editor, .. } => !editor.editing() && apply_commands(app, &d).is_ok(),
         Kind::SaveMesh(k) => crate::dialogs_save_mesh::ready_for(k, &d.inputs),
+        Kind::SelectSimilar(_) => apply_commands(app, &d).is_ok(),
         Kind::StepExport { .. } => crate::toolbar::FileAction::Export("step").enabled(app),
         Kind::Split { trim: true, .. } => apply_commands(app, &d).is_ok() && app.preview.error.is_none(),
         // OK waits for values the engine takes; the drawing says why it does not.
@@ -10253,6 +10275,9 @@ pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
     // Saving asks for a file name first; `Err("")` is the user backing out of that.
     if let Kind::SaveMesh(k) = &d.kind {
         return crate::dialogs_save_mesh::run(app, k, &d.inputs);
+    }
+    if let Kind::SelectSimilar(k) = &d.kind {
+        return crate::dialogs_select_similar::run(app, k, &d.inputs);
     }
     if computes_on_ok(d) {
         let prepared = DialogComputation::new(app, d)?.compute()?;
@@ -12818,6 +12843,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::Surface(k) => return crate::dialogs_surface::commands(app, k, &d.inputs, &d.extra),
         Kind::SketchModify(k) => return crate::sketch_modify_ui::commands(app, k, &d.inputs, &d.extra),
         Kind::SaveMesh(k) => return crate::dialogs_save_mesh::commands(k, &d.inputs),
+        Kind::SelectSimilar(k) => return crate::dialogs_select_similar::commands(app, k, &d.inputs),
         Kind::UrdfExport(_)
         | Kind::SdfExport(_)
         | Kind::StepExport { .. }

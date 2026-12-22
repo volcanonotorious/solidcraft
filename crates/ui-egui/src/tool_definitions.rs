@@ -170,6 +170,7 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::Sheet { .. }
         | Kind::Surface { .. }
         | Kind::SaveMesh { .. }
+        | Kind::SelectSimilar(_)
         | Kind::ViewNavigator { .. }
         | Kind::UrdfExport { .. }
         | Kind::SdfExport(_)
