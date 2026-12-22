@@ -3591,7 +3591,8 @@ mod card_tests {
         let command = command_specs().into_iter().find(|c| c.id == "solid.extrude").unwrap();
         let group = shortcut_group(command);
         let band = format!("dialog:table:shortcuts:group:{group}");
-        assert_eq!(scenario::count_of(&format!("{band}:count")), Some(1.0));
+        // Extrude and Extrude Cut, which takes a shortcut whether or not its button shows (#9507).
+        assert_eq!(scenario::count_of(&format!("{band}:count")), Some(2.0));
         let header = scenario::rect_of("dialog:column:shortcuts:Command").unwrap();
         let shortcuts = scenario::rect_of("dialog:column:shortcuts:Shortcuts").unwrap();
         assert_eq!(header.y_range(), shortcuts.y_range(), "one shared header band");
@@ -3749,6 +3750,8 @@ mod card_tests {
         h.app.home.open = false;
         h.call("ui.resize", json!({"width":1600,"height":1000}));
         h.app.keymap.filter = "solid.extrude".into();
+        // Extrude Cut (#9507) is listed too: with a key of its own, every Add Shortcut is Extrude's.
+        h.app.keymap.load(&json!({"solid.extrude_cut":"Shift+K"}));
         h.call("ui.prefs", json!({"open":"Shortcuts"}));
         let initial = scenario::rect_of("keymap:capture:solid.extrude").unwrap();
         let cell = scenario::rect_of("keymap:bindings:solid.extrude").unwrap();
@@ -3761,7 +3764,7 @@ mod card_tests {
         assert!(h.widget("Add Shortcut").is_none(), "assigned rows have no Add Shortcut prompt");
         assert!(scenario::handle_at("keymap:add:solid.extrude").is_none(), "the secondary add button is hidden without hover or focus");
         // A saved copy of the default is not a changed binding.
-        h.app.keymap.load(&json!({"solid.extrude":"E"}));
+        h.app.keymap.load(&json!({"solid.extrude":"E", "solid.extrude_cut":"Shift+K"}));
         h.frames(3);
         assert_eq!(scenario::rect_of("keymap:capture:solid.extrude").unwrap(), initial);
         assert!(scenario::handle_at("keymap:reset:solid.extrude").is_none());

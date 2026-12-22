@@ -10382,3 +10382,61 @@ fn a_shelled_half_sphere_saved_by_0_67_1_rebuilds_cleanly() {
     assert!((vols[0] - want_hollow).abs() < 1e-6 * want_hollow, "hollow: {} vs {want_hollow}", vols[0]);
     assert!((vols[1] - want_solid).abs() < 1e-6 * want_solid, "solid: {} vs {want_solid}", vols[1]);
 }
+
+/// The cut buttons' commands (#7905, #9507) are their tool with the operation fixed to Cut:
+/// Extrude Cut takes a 4 x 4 x 3 pocket out of a 10 mm cube as Extrude with `operation: cut`
+/// would, and every cut command refuses another operation before doing anything.
+#[test]
+fn the_cut_commands_always_cut() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Stock"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [3, 3], "p1": [7, 7]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let features = s.doc.features.len();
+    for id in ["solid.extrude_cut", "solid.revolve_cut", "solid.sweep_cut", "solid.loft_cut"] {
+        let error = s.execute(id, &json!({"operation": "join"})).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains("always cut"), "{id}: {error}");
+    }
+    assert_eq!(s.doc.features.len(), features, "nothing was added");
+    run(&mut s, "solid.extrude_cut", json!({"distance": 3}));
+    assert!((volume(&mut s) - (1000.0 - 48.0)).abs() < 1e-3, "{}", volume(&mut s));
+    assert_eq!(s.world_state().map(|w| w.bodies.len()).ok(), Some(1), "cut, not a new body");
+    run(&mut s, "edit.undo", json!({}));
+
+    // The same 4 x 4 x 3 pocket swept along a 3 mm line and lofted between two squares 3 mm apart,
+    // and a pocket of radius 2 and depth 3 turned about Z in a cube with its middle on Z.
+    let square = |s: &mut Session, name: &str, z: f64| {
+        run(s, "sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name}));
+        run(s, "sketch.rectangle.two_point", json!({"p0": [-2, -2], "p1": [2, 2]}));
+        run(s, "sketch.finish", json!({}));
+    };
+    let upright = json!({"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]});
+    for (id, removed) in [("solid.sweep_cut", 48.0), ("solid.loft_cut", 48.0), ("solid.revolve_cut", 12.0 * std::f64::consts::PI)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [-5, -5, 0], "body_name": "Stock"}));
+        let params = match id {
+            "solid.sweep_cut" => {
+                square(&mut s, "Section", 0.0);
+                run(&mut s, "sketch.create", json!({"plane": upright, "name": "Path"}));
+                let line = run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 3]]}))["created"]["curves"][0].clone();
+                run(&mut s, "sketch.finish", json!({}));
+                json!({"sketch": "Section", "path_sketch": "Path", "path": [line]})
+            }
+            "solid.loft_cut" => {
+                square(&mut s, "Low", 0.0);
+                square(&mut s, "High", 3.0);
+                json!({"sections": [{"sketch": "Low"}, {"sketch": "High"}]})
+            }
+            _ => {
+                run(&mut s, "sketch.create", json!({"plane": upright, "name": "Half"}));
+                run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [2, 3]}));
+                run(&mut s, "sketch.finish", json!({}));
+                json!({"sketch": "Half", "axis": "Z", "angle": "360 deg"})
+            }
+        };
+        run(&mut s, id, params);
+        assert!((volume(&mut s) - (1000.0 - removed)).abs() < 1e-3, "{id}: {}", volume(&mut s));
+        assert_eq!(s.world_state().map(|w| w.bodies.len()).ok(), Some(1), "{id}: cut, not a new body");
+    }
+}

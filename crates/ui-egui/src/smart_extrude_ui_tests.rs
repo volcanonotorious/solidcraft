@@ -163,6 +163,31 @@ fn choosing_cut_points_the_extrude_into_the_body() {
     assert_ne!(state(&h).1, CUT, "Extrude keeps its normal default operation");
 }
 
+/// #9507: Extrude Cut on a profile that sits on a body points into the body from the start, as
+/// choosing Cut by hand does, also when its profile is picked only after it opens.
+#[test]
+fn extrude_cut_opens_pointing_into_the_body() {
+    for picked_later in [false, true] {
+        let mut h = box_with_top_extrude(false);
+        let profile = h.app.dialog.as_ref().unwrap().inputs[0].items.clone();
+        h.step(&json!({"key":"Escape"})).unwrap();
+        h.step(&json!({"start":"solid.extrude_cut"})).unwrap();
+        if picked_later {
+            h.app.dialog = crate::dialogs::Dialog::for_command(&h.app, "solid.extrude_cut");
+            h.app.dialog.as_mut().unwrap().inputs[0].items.clear();
+            h.frames(3);
+            assert_eq!(state(&h), (0, CUT, false), "nothing to point into yet");
+            h.app.dialog.as_mut().unwrap().inputs[0].items = profile;
+        }
+        h.frames(3);
+        assert_eq!(state(&h), (1, CUT, false), "into the box, picked later: {picked_later}");
+        h.step(&json!({"key":"Enter"})).unwrap();
+        let (lo, hi) = bounds_z(&h);
+        assert!((lo - 0.0).abs() < 1e-6 && (hi - 10.0).abs() < 1e-6, "the cut stays inside the box: z {lo}..{hi}");
+        assert!(volume(&h) < 4000.0 - 1.0, "and takes material out: {}", volume(&h));
+    }
+}
+
 /// A Cut latched for a drag into the box gives way once the extrude starts from the bottom
 /// face: from there the same distance goes out of the box, so it joins (#467).
 #[test]

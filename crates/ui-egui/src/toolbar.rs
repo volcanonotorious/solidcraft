@@ -1923,7 +1923,8 @@ impl<'n> RibbonPanels<'n> {
             let commands = commands
                 .iter()
                 .copied()
-                .filter(|c| app.preferences.sketch_construction_lines || solidcraft_engine::cmd::construction_line_mode(c.id).is_none());
+                .filter(|c| app.preferences.sketch_construction_lines || solidcraft_engine::cmd::construction_line_mode(c.id).is_none())
+                .filter(|c| crate::workspace::offered(app, c.id));
             let first_command = commands.clone().next();
             let commands: Vec<_> = commands.map(|c| c.id).collect();
             let mut large = Vec::new();
@@ -2209,6 +2210,7 @@ pub(crate) fn ribbon_panels(app: &SolveApp, tab: &str) -> Vec<PanelList> {
             if !app.preferences.sketch_construction_lines {
                 cmds.retain(|c| solidcraft_engine::cmd::construction_line_mode(c.id).is_none());
             }
+            cmds.retain(|c| crate::workspace::offered(app, c.id));
             let mut shown = crate::toolbar_custom::buttons(app, tab, panel, &cmds, promote);
             // Gallery cells are painted together after the large buttons, in their order.
             let cells = crate::toolbar_custom::gallery_cells(app, tab, panel, &shown);
@@ -6590,6 +6592,8 @@ mod dropdown_tests {
             h.app.home.open = false;
             h.call("ui.resize", json!({"width":width,"height":1000}));
             h.app.preferences.ribbon_icon_grid = true;
+            // Every command of CREATE, the cut buttons' (off by default, #9507) too.
+            h.app.preferences.cut_buttons = true;
             h.frames(4);
             let specs = solidcraft_engine_app::command_specs();
             for panel in ["CREATE", "MODIFY", "CONSTRUCT"] {
