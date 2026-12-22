@@ -1652,7 +1652,8 @@ fn a_sketchs_notes_are_saved_and_build_nothing_again() {
     let mut doc = Document::new("Notes");
     let id = doc.add_feature(line_sketch(PlaneRef::Origin { name: "XY".into() }, Vec2::new(10.0, 1.0)), None).unwrap();
     let plain = doc.to_json();
-    assert!(!plain.contains("notes") && !plain.contains("hide_notes"), "a design without sketch notes saves no key for them");
+    let sketch = serde_json::to_value(doc.sketch(id).unwrap()).unwrap();
+    assert!(sketch.get("notes").is_none() && sketch["view"].get("hide_notes").is_none(), "a sketch without notes saves no key for them: {sketch}");
     assert_eq!(Document::from_json(&plain).unwrap().to_json(), plain);
     let mut model = Model::new();
     model.evaluate(&doc);
