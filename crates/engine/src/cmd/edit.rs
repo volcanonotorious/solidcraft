@@ -28,7 +28,7 @@ use crate::schema::edit::{DimensionsOnClick, DimensionsOnClickParams};
 use crate::schema::select::{
     EdgeLoopParams, EdgeLoopResult, ParallelEdgesParams, PartialPick, SameLookParams, SelectAllParams, SelectClearParams, SelectClearResult,
     SelectFilterParams, SelectFilterResult, SelectInvertParams, SelectItem, SelectMode, SelectSetParams, SelectSetResult, SharpEdgesParams,
-    read_item,
+    TangentFaces, TangentFacesParams, TangentFacesResult, read_item,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, PickMode, Result, Sel, Session, Snapshot};
@@ -336,6 +336,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&EDGE_LOOP_CONTRACT)
         .output(output_schema_for::<EdgeLoopResult>)
         .params("body?: world body name and edge?: edge index, together (default: the last selected edge), face?: which of the edge's faces, add?: bool → selects the closed loop of edges of that face that holds the edge (exact topology); without face: a flat face, then one with more than one loop, then the lowest index → selected, face, edges"),
+    CommandSpec::new("select.tangent_faces", "Select Tangent Faces", crate::checked!("select.tangent_faces", select_tangent_faces))
+        .icon("select")
+        .noundo()
+        .doc_only()
+        .contract(&TANGENT_FACES_CONTRACT)
+        .output(output_schema_for::<TangentFacesResult>)
+        .params("body?: world body name and faces?: face indices of it, together (default: every selected face), add?: bool → selects those faces and every face joined to them across smooth edges (within 2°, on the exact surfaces), and so on, stopping at sharp edges → selected, chains: [{body, faces}]"),
     CommandSpec::new("select.all", "Select All", crate::checked!("select.all", select_all))
         .icon("select")
         .key("Ctrl+A")
@@ -387,6 +394,7 @@ const SELECT_INVERT_CONTRACT: TypedContract<SelectInvertParams> = TypedContract:
 const SAME_LOOK_CONTRACT: TypedContract<SameLookParams> = TypedContract::new();
 const SHARP_EDGES_CONTRACT: TypedContract<SharpEdgesParams> = TypedContract::new();
 const EDGE_LOOP_CONTRACT: TypedContract<EdgeLoopParams> = TypedContract::new();
+const TANGENT_FACES_CONTRACT: TypedContract<TangentFacesParams> = TypedContract::new();
 const PARALLEL_EDGES_CONTRACT: TypedContract<ParallelEdgesParams> = TypedContract::new();
 const COMPUTE_ALL_CONTRACT: TypedContract<TimelineComputeAllParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<TimelineDeleteParams> = TypedContract::new();
@@ -3708,6 +3716,63 @@ fn select_edge_loop(s: &mut Session, p: &Value) -> Result<Value> {
     let set = select_set(s, &json!({"items": items, "add": add}))?;
     let selected = set.get("selected").and_then(Value::as_u64).unwrap_or_default() as usize;
     reply(CMD, EdgeLoopResult { selected, face, edges, param_warnings: Vec::new() })
+}
+
+/// `select.tangent_faces`: the picked faces with every face that carries them on smoothly, from
+/// the body's exact surfaces (#18097). See [`TangentFacesParams`].
+fn select_tangent_faces(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "select.tangent_faces";
+    let request: TangentFacesParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    // The picked faces of each body, in the order they were picked.
+    let mut picks: Vec<(String, Vec<usize>)> = Vec::new();
+    match (request.body, request.faces) {
+        (Some(body), Some(faces)) => picks.push((body, faces)),
+        (None, None) => {
+            for x in &s.selection {
+                let Sel::Face { body, index, .. } = x else { continue };
+                match picks.iter_mut().find(|(b, _)| b == body) {
+                    Some((_, faces)) => faces.push(*index),
+                    None => picks.push((body.clone(), vec![*index])),
+                }
+            }
+        }
+        _ => return Err(bad(CMD, "give body and faces together")),
+    }
+    if picks.iter().all(|(_, faces)| faces.is_empty()) {
+        return Err(bad(CMD, "select a face, or give body and faces"));
+    }
+    let state = s.world_state()?;
+    let mut chains = Vec::with_capacity(picks.len());
+    for (name, faces) in picks {
+        let body = state.body(&name).ok_or_else(|| bad(CMD, format!("no body `{name}`")))?;
+        if body.body.is_mesh() {
+            return Err(bad(CMD, format!("`{name}` is a mesh body: tangent faces are found on solid and surface bodies")));
+        }
+        if let Some(face) = faces.iter().find(|f| **f >= body.body.face_count()) {
+            return Err(bad(CMD, format!("no face {face} of `{name}`")));
+        }
+        let faces = crate::kernel::tangent_face_chain_of_faces(&body.body, &faces, solidcraft_geom::TANGENT_CHAIN)?;
+        chains.push(TangentFaces { body: name, faces });
+    }
+    drop(state);
+    // A face already selected keeps the point it was picked at (a feature made from the selection
+    // uses it); with `add` it is in the selection already.
+    let add = request.add.unwrap_or(false);
+    let picked: BTreeMap<(&str, usize), &Sel> =
+        s.selection.iter().filter_map(|x| if let Sel::Face { body, index, .. } = x { Some(((body.as_str(), *index), x)) } else { None }).collect();
+    let mut items: Vec<Value> = Vec::new();
+    for chain in &chains {
+        for face in &chain.faces {
+            match picked.get(&(chain.body.as_str(), *face)) {
+                Some(_) if add => {}
+                Some(sel) => items.push(json!(sel)),
+                None => items.push(json!({"type": "face", "body": chain.body, "index": face})),
+            }
+        }
+    }
+    let set = select_set(s, &json!({"items": items, "add": add}))?;
+    let selected = set.get("selected").and_then(Value::as_u64).unwrap_or_default() as usize;
+    reply(CMD, TangentFacesResult { selected, chains, param_warnings: Vec::new() })
 }
 
 /// In an open sketch, every curve of it (construction ones too) and every point of it on no

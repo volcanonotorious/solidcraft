@@ -1646,6 +1646,9 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
         if one_flat {
             v.push(cmd(app, "solid.press_pull", "Press Pull"));
         }
+        let world = crate::open_meshing::session_world(&app.session);
+        let on_mesh = sel.iter().any(|s| matches!(s, Sel::Face { body, .. } if world.body(body).is_none_or(|b| b.body.is_mesh())));
+        v.push(cmd(app, "select.tangent_faces", "Select Tangent Faces").on(!on_mesh));
         v.push(cmd(app, "select.boundary", "Select Boundary"));
         v.push(cmd(app, "inspect.measure", "Measure"));
         // What cannot act on these faces is left out; Repeat stays, greyed (#28162).
