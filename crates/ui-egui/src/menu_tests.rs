@@ -4604,6 +4604,31 @@ fn a_whole_body_selection_holds_every_shown_body_and_ctrl_click_takes_one_out() 
     assert!(!app.session.selection_all_bodies);
 }
 
+/// #18099: a right-click on a face or an edge offers Select Linked Faces, which takes every
+/// connected face at once, and beside it the same up to an angle. The block is a 20 mm box with
+/// one edge rounded: 7 faces, 3 of them tangent to each other.
+#[test]
+fn select_linked_faces_is_on_the_menu_of_faces_and_edges() {
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    app.run("solid.box", json!({"length": 20, "width": 20, "height": 20, "body_name": "Block"})).unwrap();
+    app.run("solid.fillet", json!({"edges": [[20, 10, 20]], "radius": 4})).unwrap();
+    // The top face, and the edge between it and the round: both start among the tangent faces.
+    for item in [json!({"type": "face", "body": "Block", "point": [5, 10, 20]}), json!({"type": "edge", "body": "Block", "point": [16, 10, 20]})] {
+        for (pick, faces) in [("Select Linked Faces", 7), ("Tangent", 3), ("45°", 3)] {
+            app.run("select.set", json!({"items": [item]})).unwrap();
+            let rows = context_menu::items(&app, &Target::Viewport);
+            let at = rows.iter().position(|i| i.id == "select.linked").unwrap_or_else(|| panic!("no Select Linked Faces for {item}"));
+            assert_eq!(rows[at + 1].label, "Select Linked Faces up to Angle");
+            act(&mut app, &Target::Viewport, pick);
+            assert_eq!(app.session.selection.len(), faces, "{pick} from {item}");
+            assert!(app.session.selection.iter().all(|x| matches!(x, solidcraft_engine::Sel::Face { .. })), "{pick} from {item}");
+        }
+    }
+    // A selected body has no face to start from.
+    app.run("select.set", json!({"items": [{"type": "body", "name": "Block"}]})).unwrap();
+    assert!(context_menu::items(&app, &Target::Viewport).iter().all(|i| i.id != "select.linked"));
+}
+
 /// Opacity's rows: Custom Opacity, a line, then 0% to 100% by tens.
 fn opacity_rows() -> Vec<String> {
     let mut rows = vec!["Custom Opacity".to_string(), String::new()];
