@@ -7973,6 +7973,80 @@ fn components_export_as_step_assembly() {
 }
 
 #[cfg(feature = "solidcore")]
+/// #34015: `units` writes a STEP file in millimetres (as without it), centimetres, metres, inches
+/// or feet, and names the unit. The reported 60 × 40 × 25 block with a hole of radius 5 through it
+/// comes back from each as one body of 60000 - 625π mm³. The design's own units change nothing.
+#[test]
+fn step_export_writes_the_unit_asked_for() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 25, "name": "Block"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 25, "base": [30, 20, 0], "operation": "cut"}));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("block.step");
+    let mut export = |s: &mut Session, command: &str, more: Value| {
+        let mut params = json!({"path": path});
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.execute(command, &params).map(|_| std::fs::read_to_string(&path).unwrap()).map_err(|e| e.to_string())
+    };
+    let plain = export(&mut s, "file.export_step", json!({})).unwrap();
+    let volume = 60_000.0 - 625.0 * std::f64::consts::PI;
+    let units = [
+        ("mm", "SI_UNIT(.MILLI.,.METRE.)"),
+        ("cm", "SI_UNIT(.CENTI.,.METRE.)"),
+        ("m", "SI_UNIT($,.METRE.)"),
+        ("in", "CONVERSION_BASED_UNIT('INCH',"),
+        ("ft", "CONVERSION_BASED_UNIT('FOOT',"),
+    ];
+    for (unit, declared) in units {
+        for (command, more) in [
+            ("file.export_step", json!({"units": unit})),
+            ("file.export", json!({"units": unit})),
+            ("file.export_step", json!({"units": unit, "structure": "products"})),
+            ("file.export_step", json!({"units": unit, "persistent_face_names": true})),
+            ("file.export_step", json!({"units": unit, "pmi": true})),
+        ] {
+            let text = export(&mut s, command, more.clone()).unwrap();
+            assert!(text.contains(declared), "{command} {more}: {text}");
+            let read = solidcraft_kernel::step_import(&text).unwrap();
+            assert_eq!(read.bodies.len(), 1, "{command} {more}");
+            let got = solidcraft_kernel::measure(&read.bodies[0].body).unwrap().volume;
+            assert!((got - volume).abs() < 1e-6, "{command} {more}: {got} for {volume}");
+        }
+    }
+    // The time in the header aside, `mm` is the file written without `units`.
+    let data = |text: &str| text.split_once("DATA;").unwrap().1.to_string();
+    assert_eq!(data(&export(&mut s, "file.export_step", json!({"units": "mm"})).unwrap()), data(&plain));
+    run(&mut s, "document.units", json!({"units": "in"}));
+    assert_eq!(data(&export(&mut s, "file.export_step", json!({})).unwrap()), data(&plain));
+
+    // Placements are in the file's unit too: a component moved 254 mm is 10 in away.
+    run(&mut s, "component.create", json!({"name": "Pin"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 2, "height": 10}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "occurrence.copy", json!({"component": "Pin", "translate": [254, 0, 0]}));
+    let text = export(&mut s, "file.export_step", json!({"units": "in"})).unwrap();
+    assert!(text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE('Pin:2'") && text.contains("(10.0,0.0,0.0)"), "{text}");
+    let read = solidcraft_kernel::step_import(&text).unwrap();
+    assert_eq!(read.bodies.len(), 3);
+
+    // Refused, with the file left as it was: a unit there is none of, and `units` for a file that
+    // is not STEP or that cadmpeg writes.
+    std::fs::write(&path, b"keep").unwrap();
+    for (command, more) in [
+        ("file.export_step", json!({"units": "furlong"})),
+        ("file.export_step", json!({"units": 25.4})),
+        ("file.export", json!({"units": "furlong"})),
+        ("file.export", json!({"units": "in", "format": "stl"})),
+        ("file.export", json!({"units": "in", "format": "iges"})),
+        ("file.export", json!({"units": "in", "writer": "cadmpeg"})),
+    ] {
+        let error = export(&mut s, command, more.clone()).unwrap_err();
+        assert!(error.contains("units"), "{command} {more}: {error}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep", "{command} {more}");
+    }
+}
+
+#[cfg(feature = "solidcore")]
 /// #31153: `instance_suffix: false` omits the `:1`, `:2` occurrence index suffix on exported STEP
 /// assembly occurrence names while preserving clean base names (including component names that
 /// themselves contain `:n`), keeping `:n` as the default.

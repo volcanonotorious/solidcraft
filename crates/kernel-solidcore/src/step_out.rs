@@ -19,7 +19,7 @@ pub use pmi::{
 pub type ExportBody<'a> = solidcraft_kernel_api::step_export::ExportBody<'a, Body>;
 /// A part or assembly: its own bodies and placed child products.
 pub type ExportProduct<'a> = solidcraft_kernel_api::step_export::ExportProduct<'a, Body>;
-pub use solidcraft_kernel_api::step_export::{StepExport, StepHeader};
+pub use solidcraft_kernel_api::step_export::{LengthUnit, StepExport, StepHeader};
 
 /// The header solidcore-step writes: SolidCraft as the program and system that wrote the file.
 fn product_header(h: &StepHeader) -> product::Header {
@@ -33,6 +33,7 @@ fn product_header(h: &StepHeader) -> product::Header {
         description: if h.description.is_empty() { "SolidCraft model".into() } else { h.description.clone() },
         preprocessor_version: "SolidCraft".into(),
         originating_system: "SolidCraft".into(),
+        length_unit: h.length_unit,
     }
 }
 
@@ -332,6 +333,79 @@ mod tests {
         // A body without tolerant edges states its own tolerance, as before.
         let text = crate::step_export(&[&bx], "test").unwrap();
         assert_eq!(stated(&text), vec![own]);
+    }
+
+    /// The length units a file can be written in, each with its size in millimetres.
+    const UNITS: [(crate::LengthUnit, f64); 5] = [
+        (crate::LengthUnit::Millimetre, 1.0),
+        (crate::LengthUnit::Centimetre, 10.0),
+        (crate::LengthUnit::Metre, 1000.0),
+        (crate::LengthUnit::Inch, 25.4),
+        (crate::LengthUnit::Foot, 304.8),
+    ];
+
+    /// #34015: a file in any unit names that unit, is written in it and holds the same body. The
+    /// reported 60 × 40 × 25 block with a hole of radius 5 along z at (30, 20) has the volume
+    /// 60000 - 25²π = 60000 - 625π and the area 2(2400 + 1500 + 1000) - 2·25π + 2π·5·25, and its
+    /// cylinder's radius and far corner are 5 and (60, 40, 25) over the unit's size in the text. The
+    /// uncertainty is the same length in every unit.
+    #[test]
+    fn a_file_in_any_unit_holds_the_same_body() {
+        use std::f64::consts::PI;
+        let block = crate::box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 25.0)).unwrap();
+        let drill = crate::cylinder(Vec3::new(30.0, 20.0, -5.0), Vec3::Z, 5.0, 35.0).unwrap();
+        let body = crate::boolean(&block, &drill, crate::BoolOp::Cut).unwrap().unwrap();
+        let (volume, area) = (60_000.0 - 625.0 * PI, 9800.0 + 200.0 * PI);
+        for (unit, mm) in UNITS {
+            let header = StepHeader { length_unit: unit, ..StepHeader::default() };
+            let text = step_export_bodies(&[ExportBody { name: "Block".into(), body: &body, color: None }], &header).unwrap();
+            let ex = p21::parse(&text).unwrap();
+            let named = |kind: &str| ex.entities.values().filter(|e| e.name() == kind).collect::<Vec<_>>();
+            let near = |a: f64, b: f64| (a * mm - b).abs() < 1e-9;
+            let radii: Vec<f64> = named("CYLINDRICAL_SURFACE").iter().map(|e| e.params()[2].as_f64().unwrap()).collect();
+            assert!(!radii.is_empty() && radii.iter().all(|r| near(*r, 5.0)), "{unit:?}: {radii:?}");
+            let corner = |e: &&p21::Entity| {
+                let c: Vec<f64> = e.params()[1].as_list().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+                c.len() == 3 && c.iter().zip([60.0, 40.0, 25.0]).all(|(a, b)| near(*a, b))
+            };
+            assert_eq!(named("CARTESIAN_POINT").iter().filter(|e| corner(e)).count(), 1, "{unit:?}: {text}");
+            let stated = named("UNCERTAINTY_MEASURE_WITH_UNIT")[0].params()[0].as_f64().unwrap();
+            assert!((stated * mm - body.tolerance()).abs() < 1e-12, "{unit:?}: {stated}");
+            let read = crate::step_import(&text).unwrap();
+            assert!(read.warnings.is_empty() && read.bodies.len() == 1 && read.bodies[0].closed, "{unit:?}: {:?}", read.warnings);
+            let m = crate::measure(&read.bodies[0].body).unwrap();
+            assert_eq!(m.faces, 7, "{unit:?}");
+            assert!((m.volume - volume).abs() < 1e-6 && (m.area - area).abs() < 1e-6, "{unit:?}: {} and {}", m.volume, m.area);
+        }
+    }
+
+    /// An inch or a foot is written as the conversion based unit it is, 25.4 or 304.8 of the
+    /// file's millimetre; the others are SI units by their prefix.
+    #[test]
+    fn each_unit_is_written_as_the_standard_names_it() {
+        let body = crate::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let text = |unit| {
+            let header = StepHeader { length_unit: unit, ..StepHeader::default() };
+            step_export_bodies(&[ExportBody { name: "Box".into(), body: &body, color: None }], &header).unwrap()
+        };
+        let si = [
+            (crate::LengthUnit::Millimetre, "SI_UNIT(.MILLI.,.METRE.)"),
+            (crate::LengthUnit::Centimetre, "SI_UNIT(.CENTI.,.METRE.)"),
+            (crate::LengthUnit::Metre, "SI_UNIT($,.METRE.)"),
+        ];
+        for (unit, written) in si {
+            let text = text(unit);
+            assert!(text.contains(written) && !text.contains("CONVERSION_BASED_UNIT"), "{unit:?}: {text}");
+        }
+        for (unit, name, size) in [(crate::LengthUnit::Inch, "INCH", "25.4"), (crate::LengthUnit::Foot, "FOOT", "304.8")] {
+            let text = text(unit);
+            assert!(text.contains(&format!("CONVERSION_BASED_UNIT('{name}',")), "{unit:?}: {text}");
+            assert!(text.contains(&format!("LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({size}),")), "{unit:?}: {text}");
+        }
+        assert_eq!(
+            text(crate::LengthUnit::default()),
+            step_export_bodies(&[ExportBody { name: "Box".into(), body: &body, color: None }], &StepHeader::default()).unwrap()
+        );
     }
 
     /// Each body comes back as accurate as it was written, whatever is beside it: a box written

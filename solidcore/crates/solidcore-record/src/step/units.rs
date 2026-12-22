@@ -34,6 +34,40 @@ pub struct Units {
     pub ang: f64,
 }
 
+/// A length unit a STEP file can be written in. The record's own lengths are millimetres.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LengthUnit {
+    /// The millimetre, an SI unit.
+    #[default]
+    Millimetre,
+    /// The centimetre, an SI unit.
+    Centimetre,
+    /// The metre, an SI unit.
+    Metre,
+    /// The international inch, 25.4 mm: a conversion-based unit.
+    Inch,
+    /// The international foot, 304.8 mm: a conversion-based unit.
+    Foot,
+}
+
+impl LengthUnit {
+    /// The millimetres in one of this unit, exactly.
+    pub const fn mm(self) -> f64 {
+        match self {
+            Self::Millimetre => 1.0,
+            Self::Centimetre => 10.0,
+            Self::Metre => 1000.0,
+            Self::Inch => 25.4,
+            Self::Foot => 304.8,
+        }
+    }
+
+    /// A length of `mm` millimetres in this unit: the same number for the millimetre.
+    pub fn of_mm(self, mm: f64) -> f64 {
+        mm / self.mm()
+    }
+}
+
 impl Default for Units {
     /// Millimetres and radians.
     fn default() -> Self {
@@ -135,11 +169,7 @@ fn factor(ex: &Exchange, id: u64, depth: usize) -> Option<(UnitKind, f64)> {
 pub fn context(ex: &Exchange, id: u64) -> Context {
     let mut c = Context::default();
     let Some(e) = ex.get(id) else { return c };
-    if let Some(units) = e
-        .record("GLOBAL_UNIT_ASSIGNED_CONTEXT")
-        .and_then(<[Param]>::first)
-        .and_then(Param::as_list)
-    {
+    if let Some(units) = e.record("GLOBAL_UNIT_ASSIGNED_CONTEXT").and_then(<[Param]>::first).and_then(Param::as_list) {
         for uid in units.iter().filter_map(Param::as_ref_id) {
             match unit_factor(ex, uid) {
                 Some((UnitKind::Length, f)) if f.is_finite() && f > 0.0 => c.units.len = f,
@@ -148,21 +178,12 @@ pub fn context(ex: &Exchange, id: u64) -> Context {
             }
         }
     }
-    if let Some(unc) = e
-        .record("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT")
-        .and_then(<[Param]>::first)
-        .and_then(Param::as_list)
-    {
+    if let Some(unc) = e.record("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT").and_then(<[Param]>::first).and_then(Param::as_list) {
         for uid in unc.iter().filter_map(Param::as_ref_id) {
             if let Some(m) = ex.get(uid)
                 && let Some(v) = m.params().first().and_then(Param::as_f64)
             {
-                let f = match m
-                    .params()
-                    .get(1)
-                    .and_then(Param::as_ref_id)
-                    .and_then(|x| unit_factor(ex, x))
-                {
+                let f = match m.params().get(1).and_then(Param::as_ref_id).and_then(|x| unit_factor(ex, x)) {
                     Some((UnitKind::Length, factor)) => factor,
                     // Other dimensions cannot describe a distance tolerance.
                     Some(_) => continue,
@@ -189,9 +210,7 @@ mod tests {
          #3=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());";
 
     fn parse(data: &str) -> Exchange {
-        let t = format!(
-            "ISO-10303-21;\nHEADER;FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
-        );
+        let t = format!("ISO-10303-21;\nHEADER;FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n");
         match p21::parse(&t) {
             Ok(ex) => ex,
             Err(e) => panic!("{e}\n{t}"),
@@ -210,13 +229,7 @@ mod tests {
     #[test]
     fn solidcraft_file_context() {
         // SolidCraft's topology test file: mm, rad, sr and an uncertainty of 1e-7 mm.
-        let c = ctx(
-            &format!(
-                "{MM}#4=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#1,'distance_accuracy_value','');"
-            ),
-            "#1,#2,#3",
-            "#4",
-        );
+        let c = ctx(&format!("{MM}#4=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#1,'distance_accuracy_value','');"), "#1,#2,#3", "#4");
         assert_eq!(c.units, Units { len: 1.0, ang: 1.0 });
         // 1e-7 times MILLI (1e-3) times METRE (1000 mm).
         assert_eq!(c.uncertainty, Some(1e-7 * (1e-3 * 1000.0)));
@@ -224,18 +237,10 @@ mod tests {
 
     #[test]
     fn si_prefixes() {
-        for (prefix, mm) in [
-            (".MILLI.", 1e-3 * 1000.0),
-            ("$", 1000.0),
-            (".MICRO.", 1e-6 * 1000.0),
-            (".CENTI.", 1e-2 * 1000.0),
-            (".KILO.", 1e3 * 1000.0),
-        ] {
-            let c = ctx(
-                &format!("#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT({prefix},.METRE.));"),
-                "#1",
-                "",
-            );
+        for (prefix, mm) in
+            [(".MILLI.", 1e-3 * 1000.0), ("$", 1000.0), (".MICRO.", 1e-6 * 1000.0), (".CENTI.", 1e-2 * 1000.0), (".KILO.", 1e3 * 1000.0)]
+        {
+            let c = ctx(&format!("#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT({prefix},.METRE.));"), "#1", "");
             assert_eq!(c.units.len, mm, "{prefix}");
             assert_eq!(c.units.ang, 1.0, "{prefix}");
             assert_eq!(c.uncertainty, None, "{prefix}");
@@ -262,13 +267,7 @@ mod tests {
              #15=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);"
         );
         let c = ctx(&data, "#11,#14,#3", "");
-        assert_eq!(
-            c.units,
-            Units {
-                len: 25.4,
-                ang: PI / 180.0
-            }
-        );
+        assert_eq!(c.units, Units { len: 25.4, ang: PI / 180.0 });
         // An inch defined from metres: 0.0254 times 1000 mm.
         let c = ctx(
             "#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.));\
@@ -301,15 +300,9 @@ mod tests {
             // Dangling references.
             ("", "#7,#8"),
             // An SI unit with an unknown base: factor 1.
-            (
-                "#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.FURLONG.));",
-                "#1",
-            ),
+            ("#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.FURLONG.));", "#1"),
             // A conversion whose measure is missing, unreadable, zero, negative or infinite.
-            (
-                "#1=(CONVERSION_BASED_UNIT('INCH',#9)LENGTH_UNIT()NAMED_UNIT(*));",
-                "#1",
-            ),
+            ("#1=(CONVERSION_BASED_UNIT('INCH',#9)LENGTH_UNIT()NAMED_UNIT(*));", "#1"),
             (
                 "#2=(NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.)LENGTH_UNIT());\
                  #3=LENGTH_MEASURE_WITH_UNIT($,#2);\
@@ -349,9 +342,7 @@ mod tests {
             assert_eq!(c.units, mm_rad, "{data} / {units}");
         }
         // A unit list that is not a list.
-        let ex = parse(&format!(
-            "{MM}#100=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT(#1)REPRESENTATION_CONTEXT('',''));"
-        ));
+        let ex = parse(&format!("{MM}#100=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT(#1)REPRESENTATION_CONTEXT('',''));"));
         assert_eq!(context(&ex, 100), Context::default());
         // A broken length unit leaves the readable angle unit in place.
         let c = ctx(
@@ -360,13 +351,7 @@ mod tests {
             "#1,#2",
             "",
         );
-        assert_eq!(
-            c.units,
-            Units {
-                len: 1.0,
-                ang: 1e-3
-            }
-        );
+        assert_eq!(c.units, Units { len: 1.0, ang: 1e-3 });
     }
 
     #[test]
@@ -396,11 +381,7 @@ mod tests {
              #11=(CONVERSION_BASED_UNIT('INCH',#10)LENGTH_UNIT()NAMED_UNIT(*));"
         );
         // 1e-4 inch is 1e-4 * 25.4 mm.
-        let c = ctx(
-            &format!("{inch}#20=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),#11,'d','');"),
-            "#11,#2",
-            "#20",
-        );
+        let c = ctx(&format!("{inch}#20=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),#11,'d','');"), "#11,#2", "#20");
         assert_eq!(c.units.len, 25.4);
         assert_eq!(c.uncertainty, Some(1e-4 * 25.4));
         // A measure in metres in an inch context: its own unit, 1e-6 * 1000 mm.
@@ -414,11 +395,7 @@ mod tests {
         );
         assert_eq!(c.uncertainty, Some(1e-6 * 1000.0));
         // A measure whose unit cannot be read is in the context's length unit.
-        let c = ctx(
-            &format!("{inch}#20=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),$,'d','');"),
-            "#11",
-            "#20",
-        );
+        let c = ctx(&format!("{inch}#20=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),$,'d','');"), "#11", "#20");
         assert_eq!(c.uncertainty, Some(1e-4 * 25.4));
         // The last one listed wins.
         let c = ctx(
@@ -439,10 +416,7 @@ mod tests {
              #21=UNCERTAINTY_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.1),#2,'angle','');\
              #22=UNCERTAINTY_MEASURE_WITH_UNIT(SOLID_ANGLE_MEASURE(0.2),#3,'solid angle','');"
         );
-        assert_eq!(
-            ctx(&data, "#1,#2,#3", "#20,#21,#22").uncertainty,
-            Some(1e-4)
-        );
+        assert_eq!(ctx(&data, "#1,#2,#3", "#20,#21,#22").uncertainty, Some(1e-4));
         assert_eq!(ctx(&data, "#1,#2,#3", "#21,#22").uncertainty, None);
         assert_eq!(ctx(&data, "#1,#2,#3", "#21,#20").uncertainty, Some(1e-4));
     }

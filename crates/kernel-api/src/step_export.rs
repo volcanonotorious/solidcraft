@@ -48,7 +48,9 @@ pub struct ExportProduct<'a, B> {
     pub children: Vec<(usize, [[f64; 4]; 4], String)>,
 }
 
-/// Header fields.
+pub use solidcore_record::step::units::LengthUnit;
+
+/// Header fields, and the unit a STEP file is written in.
 #[derive(Clone, Debug, Default)]
 pub struct StepHeader {
     /// Part number for a single-part export; empty means unspecified.
@@ -65,6 +67,9 @@ pub struct StepHeader {
     pub organization: String,
     /// FILE_DESCRIPTION text; `SolidCraft model` when empty.
     pub description: String,
+    /// STEP only: the unit the file declares and every length in it is written in (IGES is written
+    /// in millimetres). The bodies are millimetres whatever it is.
+    pub length_unit: LengthUnit,
 }
 
 /// STEP text and the exact written identity of each input body's faces.

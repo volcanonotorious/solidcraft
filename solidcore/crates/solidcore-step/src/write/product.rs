@@ -34,7 +34,7 @@ use std::fmt::Write as _;
 use solidcore_record::Vec3;
 use solidcore_record::brep::Brep;
 
-use super::{GeomWriter, Writer, string, topology};
+use super::{GeomWriter, LengthUnit, Writer, string, topology};
 use crate::p21::Param;
 use crate::vec::Vec3Geom as _;
 
@@ -132,6 +132,9 @@ pub struct Header {
     pub preprocessor_version: String,
     /// FILE_NAME originating system: the system the model comes from.
     pub originating_system: String,
+    /// The unit the file declares and every length in it is written in. The bodies are given in
+    /// millimetres whatever it is; a density keeps its own unit, grams per cubic centimetre.
+    pub length_unit: LengthUnit,
 }
 
 /// Why products could not be written.
@@ -338,7 +341,7 @@ fn products_naming(
     // good as it is and not as good as the loosest body beside it.
     let uncertainty = reached.iter().flat_map(|(_, p)| &p.bodies).map(|b| accuracy(b.record)).fold(MIN_UNCERTAINTY, f64::max);
 
-    let mut w = Writer::after(head(header));
+    let mut w = Writer::after(head(header)).in_unit(header.length_unit);
     let app = w.add_distinct("APPLICATION_CONTEXT", &[s("managed model based 3d engineering")]);
     w.add_distinct(
         "APPLICATION_PROTOCOL_DEFINITION",
@@ -346,11 +349,7 @@ fn products_naming(
     );
     let pctx = w.add_distinct("PRODUCT_CONTEXT", &[s(""), r(app), s("mechanical")]);
     let pdctx = w.add_distinct("PRODUCT_DEFINITION_CONTEXT", &[s("part definition"), r(app), s("design")]);
-    let mm = w.add_complex(&[
-        ("LENGTH_UNIT", vec![]),
-        ("NAMED_UNIT", vec![Param::Derived]),
-        ("SI_UNIT", vec![Param::Enum("MILLI".into()), Param::Enum("METRE".into())]),
-    ]);
+    let length = w.length_unit();
     let rad = w.add_complex(&[
         ("NAMED_UNIT", vec![Param::Derived]),
         ("PLANE_ANGLE_UNIT", vec![]),
@@ -361,7 +360,7 @@ fn products_naming(
         ("SI_UNIT", vec![Param::Null, Param::Enum("STERADIAN".into())]),
         ("SOLID_ANGLE_UNIT", vec![]),
     ]);
-    let units = [mm, rad, sr];
+    let units = [length, rad, sr];
     let ctx = context(&mut w, units, uncertainty, 1);
     // The contexts of bodies finer than the file's, by their accuracy's bits.
     let mut finer: Vec<(u64, u64)> = Vec::new();
@@ -586,9 +585,10 @@ fn accuracy(r: &Brep) -> f64 {
         .fold(MIN_UNCERTAINTY, f64::max)
 }
 
-/// A geometric representation context `Context #number` in millimetres, radians and steradians
-/// (`units`) that states `uncertainty` mm as its distance accuracy.
+/// A geometric representation context `Context #number` in the file's length unit, radians and
+/// steradians (`units`) that states `uncertainty` mm as its distance accuracy.
 fn context(w: &mut Writer, units: [u64; 3], uncertainty: f64, number: usize) -> u64 {
+    let uncertainty = w.unit().of_mm(uncertainty);
     let unc = w.add_distinct(
         "UNCERTAINTY_MEASURE_WITH_UNIT",
         &[Param::Typed("LENGTH_MEASURE".into(), vec![Param::Real(uncertainty)]), r(units[0]), s("distance_accuracy_value"), s("confusion accuracy")],

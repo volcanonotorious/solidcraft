@@ -130,6 +130,58 @@ pub enum StepStructureParam {
     Products,
 }
 
+/// The unit a STEP file declares and every length in it is written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StepUnitsParam {
+    /// Millimetres, the default.
+    Mm,
+    /// Centimetres.
+    Cm,
+    /// Metres.
+    M,
+    /// Inches of 25.4 mm.
+    In,
+    /// Feet of 304.8 mm.
+    Ft,
+}
+
+impl From<StepUnitsParam> for solidcraft_kernel::LengthUnit {
+    fn from(units: StepUnitsParam) -> Self {
+        match units {
+            StepUnitsParam::Mm => Self::Millimetre,
+            StepUnitsParam::Cm => Self::Centimetre,
+            StepUnitsParam::M => Self::Metre,
+            StepUnitsParam::In => Self::Inch,
+            StepUnitsParam::Ft => Self::Foot,
+        }
+    }
+}
+
+/// `units` as `file.export` and `file.export_step` read it: STEP with SolidCraft's own writer only,
+/// so a file in another unit than the one asked for is never written without a word (#34015).
+pub(crate) fn step_units(value: Option<&Value>, format: Format, writer: Option<ExportWriter>) -> Result<Option<StepUnitsParam>, String> {
+    let units = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(u)) => match u.as_str() {
+            "mm" => StepUnitsParam::Mm,
+            "cm" => StepUnitsParam::Cm,
+            "m" => StepUnitsParam::M,
+            "in" => StepUnitsParam::In,
+            "ft" => StepUnitsParam::Ft,
+            _ => return Err(format!("`units` must be mm, cm, m, in or ft, not {u}")),
+        },
+        Some(v) => return Err(format!("`units` must be mm, cm, m, in or ft, not {v}")),
+    };
+    if format != Format::Step {
+        return Err(format!("`units` is for STEP: {format:?} is written in its own unit"));
+    }
+    if writer == Some(ExportWriter::Cadmpeg) {
+        return Err("`units` is for SolidCraft's own STEP writer, not cadmpeg's".into());
+    }
+    Ok(Some(units))
+}
+
 /// Export bodies as a STEP file. By default a design with components and no `bodies` selection
 /// exports as an assembly, otherwise as one product. The file is STEP whatever the path's extension.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -176,6 +228,10 @@ pub struct ExportStepParams {
     /// `false` strips the trailing `:n` suffix to preserve clean base names (#31153). Default: true.
     #[serde(default)]
     pub instance_suffix: Option<bool>,
+    /// The length unit the file declares and is written in, whatever the design's own units are.
+    /// The part is the same size in every unit. Default: mm.
+    #[serde(default)]
+    pub units: Option<StepUnitsParam>,
 }
 
 /// What `file.export_step` with `pmi: true` wrote as semantic PMI.
@@ -654,6 +710,10 @@ pub struct ExportParams {
     /// names (#31153). Not read for the other formats.
     #[serde(default)]
     pub instance_suffix: Option<bool>,
+    /// STEP only, with SolidCraft's own writer: the length unit the file declares and is written
+    /// in, as `file.export_step` has it; refused for the other formats. Default: mm.
+    #[serde(default)]
+    pub units: Option<StepUnitsParam>,
     /// ASCII STL (`stla`) only: `face` writes one named solid for each B-rep face, as
     /// `file.export_stl` has it; refused for the other formats. Default: body.
     #[serde(default)]
@@ -917,6 +977,7 @@ impl<'de> Deserialize<'de> for ExportParams {
             curved_faces: None,
             hierarchy: None,
             instance_suffix: None,
+            units: None,
             solids: None,
             physics: None,
             render_setup: None,
@@ -1007,6 +1068,7 @@ impl<'de> Deserialize<'de> for ExportParams {
         };
         out.writer = export_writer(m.get("writer"), format).map_err(refuse::<D::Error>)?;
         out.stamp = step_stamp(m.get("stamp"), format, out.writer).map_err(refuse::<D::Error>)?;
+        out.units = step_units(m.get("units"), format, out.writer).map_err(refuse::<D::Error>)?;
         // Read before MJCF, URDF and SDF return, so none of them takes `chord` silently, as the
         // handler refuses it for them.
         out.curved_faces = match m.get("curved_faces") {

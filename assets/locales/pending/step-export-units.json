@@ -1,0 +1,26 @@
+{
+  "en": {
+    "step_export.units_help": "The length unit the file is written in. The part is the same size in every unit."
+  },
+  "de": {
+    "step_export.units_help": "Die Längeneinheit, in der die Datei geschrieben wird. Das Teil ist in jeder Einheit gleich groß."
+  },
+  "ar": {
+    "step_export.units_help": "وحدة الطول التي يُكتب بها الملف. حجم القطعة واحد في كل الوحدات."
+  },
+  "he": {
+    "step_export.units_help": "יחידת האורך שבה הקובץ נכתב. גודל החלק זהה בכל יחידה."
+  },
+  "ja": {
+    "step_export.units_help": "ファイルに書き出す長さの単位です。どの単位でも部品の大きさは同じです。"
+  },
+  "vi": {
+    "step_export.units_help": "Đơn vị chiều dài dùng để ghi tệp. Chi tiết có cùng kích thước trong mọi đơn vị."
+  },
+  "zh": {
+    "step_export.units_help": "写入文件所用的长度单位。无论选择哪种单位，零件的大小都相同。"
+  },
+  "ko": {
+    "step_export.units_help": "파일에 쓰는 길이 단위입니다. 어떤 단위를 선택해도 부품의 크기는 같습니다."
+  }
+}

@@ -29,6 +29,7 @@ mod gerber;
 mod gerber_area;
 mod gerber_set;
 mod glb;
+
 pub use design::CacheStanding;
 pub use design::DesignCompression;
 pub use design::DesignContainerReader;
@@ -342,6 +343,7 @@ use cad_values::Vec3;
 use solidcraft_doc::{Document, Metadata, ModelState};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{MassProperties, Mesh, weld_distance};
+use solidcraft_kernel::LengthUnit;
 
 static SOURCE_COMMIT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
@@ -2094,7 +2096,13 @@ fn exact_bodies<'a>(sel: &[&'a solidcraft_doc::ModelBody], format: &str) -> Resu
 /// Write each selected body (all when `bodies` is empty) as its own STEP product under one
 /// assembly. Unlike [`step_assembly`], this takes placed bodies, so the occurrences need no
 /// further transform. Mesh bodies are skipped with a note as for a flat STEP export.
-pub fn export_step_products(state: &ModelState, bodies: &[String], name: &str, meta: &Metadata) -> Result<(Vec<u8>, Vec<String>)> {
+pub fn export_step_products(
+    state: &ModelState,
+    bodies: &[String],
+    name: &str,
+    meta: &Metadata,
+    length_unit: LengthUnit,
+) -> Result<(Vec<u8>, Vec<String>)> {
     use solidcraft_kernel::{ExportBody, ExportProduct};
     let (bodies, notes) = exact_bodies(&selected(state, bodies)?, "STEP")?;
     let mut products = vec![ExportProduct {
@@ -2111,8 +2119,22 @@ pub fn export_step_products(state: &ModelState, bodies: &[String], name: &str, m
         bodies: vec![ExportBody { name: b.name.clone(), body: &b.body, color: b.body.color() }],
         children: Vec::new(),
     }));
-    let header = step_header(format!("{name}.step"), meta);
+    let header = step_header(format!("{name}.step"), meta, length_unit);
     Ok((solidcraft_kernel::step_export_products(&products, 0, &header)?.into_bytes(), notes))
+}
+
+/// The given bodies (all when `bodies` is empty) as one STEP part, its lengths in `length_unit`:
+/// what [`export_with_parts_noted`] writes for STEP, which is in millimetres.
+pub fn export_step(
+    state: &ModelState,
+    bodies: &[String],
+    name: &str,
+    meta: &Metadata,
+    quality: impl Into<MeshOptions>,
+    length_unit: LengthUnit,
+) -> Result<(Vec<u8>, Vec<String>)> {
+    refuse_mesh_options(quality.into(), Format::Step)?;
+    export_step_bodies(&selected(state, bodies)?, name, meta, None, None, length_unit).map(|(bytes, notes, _)| (bytes, notes))
 }
 
 /// Names for flat STEP export by placed body name and persistent face reference.
@@ -2129,14 +2151,16 @@ pub fn export_named_step(
     persistent: bool,
     name: &str,
     meta: &Metadata,
+    length_unit: LengthUnit,
 ) -> Result<(Vec<u8>, Vec<String>)> {
-    export_step_bodies(&selected(state, bodies)?, name, meta, Some((names, persistent)), None).map(|(bytes, notes, _)| (bytes, notes))
+    export_step_bodies(&selected(state, bodies)?, name, meta, Some((names, persistent)), None, length_unit).map(|(bytes, notes, _)| (bytes, notes))
 }
 
 /// A flat STEP export of the given bodies (all when `bodies` is empty) with the model annotations'
 /// datums and geometric tolerances as AP242 semantic PMI (RFC 0025 S3), and face names when
 /// `names` has any or `persistent` asks for them (as [`export_named_step`]). What could not be
-/// written is listed in the report, never dropped silently.
+/// written is listed in the report, never dropped silently. `units` are the design's, which its
+/// dimensions are read in; the file is written in `length_unit`.
 #[allow(clippy::too_many_arguments)]
 pub fn export_step_with_pmi(
     state: &ModelState,
@@ -2147,13 +2171,14 @@ pub fn export_step_with_pmi(
     meta: &Metadata,
     annotations: &solidcraft_doc::annotations::Annotations,
     units: &str,
+    length_unit: LengthUnit,
 ) -> Result<(Vec<u8>, Vec<String>, PmiReport)> {
     let none = StepFaceNames::new();
     let names = match names.filter(|n| !n.is_empty()) {
         Some(names) => Some((names, persistent)),
         None => persistent.then_some((&none, true)),
     };
-    let (bytes, notes, report) = export_step_bodies(&selected(state, bodies)?, name, meta, names, Some((annotations, units)))?;
+    let (bytes, notes, report) = export_step_bodies(&selected(state, bodies)?, name, meta, names, Some((annotations, units)), length_unit)?;
     Ok((bytes, notes, report.unwrap_or_default()))
 }
 
@@ -2163,9 +2188,10 @@ fn export_step_bodies(
     meta: &Metadata,
     names: Option<(&StepFaceNames, bool)>,
     pmi: Option<(&solidcraft_doc::annotations::Annotations, &str)>,
+    length_unit: LengthUnit,
 ) -> Result<(Vec<u8>, Vec<String>, Option<PmiReport>)> {
     let (bodies, notes) = exact_bodies(selected, "STEP")?;
-    let header = step_header(format!("{name}.step"), meta);
+    let header = step_header(format!("{name}.step"), meta, length_unit);
     let exported: Vec<_> =
         bodies.iter().map(|b| solidcraft_kernel::ExportBody { name: b.name.clone(), body: &b.body, color: b.body.color() }).collect();
     if names.is_none() && pmi.is_none() {
@@ -2690,8 +2716,8 @@ pub fn export(state: &ModelState, bodies: &[String], format: Format, name: &str)
 }
 
 /// The STEP or IGES header of an export named `file_name`: the design's author, organization
-/// and description (#1015).
-fn step_header(file_name: String, meta: &Metadata) -> solidcraft_kernel::StepHeader {
+/// and description (#1015), and the unit a STEP file's lengths are in.
+fn step_header(file_name: String, meta: &Metadata, length_unit: LengthUnit) -> solidcraft_kernel::StepHeader {
     solidcraft_kernel::StepHeader {
         part_number: meta.part_number().unwrap_or_default().into(),
         revision: meta.revision().unwrap_or_default().into(),
@@ -2699,6 +2725,7 @@ fn step_header(file_name: String, meta: &Metadata) -> solidcraft_kernel::StepHea
         author: header_line(meta.author()),
         organization: header_line(meta.organization()),
         description: header_line(meta.description()),
+        length_unit,
         ..Default::default()
     }
 }
@@ -2783,6 +2810,19 @@ pub fn export_with_parts_noted(
     export_with_parts_as_noted(state, bodies, parts, PartsAs::Components, format, name, meta, quality, thumbnail)
 }
 
+/// STEP and IGES write exact geometry, not a mesh: a compact flat-face mesh or a chord-only curved
+/// one is refused there, not dropped without a word (#24520, #25950). Every other format either
+/// writes it or is refused where it is written.
+fn refuse_mesh_options(quality: MeshOptions, format: Format) -> Result<()> {
+    if quality.planar == solidcraft_kernel::PlanarFaces::Compact && matches!(format, Format::Step | Format::Iges) {
+        return Err(IoError::Invalid("`flat_faces: compact` is for STL, 3MF and OBJ: STEP and IGES write exact geometry, not this mesh".into()));
+    }
+    if quality.curved == solidcraft_kernel::CurvedFaces::Chord && matches!(format, Format::Step | Format::Iges) {
+        return Err(IoError::Invalid("`curved_faces: chord` is for STL, 3MF and OBJ: STEP and IGES write exact geometry, not this mesh".into()));
+    }
+    Ok(())
+}
+
 /// [`export_with_parts_noted`], with a 3MF's parts written as `parts_as` says
 /// ([`model_xml_parts_as`]): [`PartsAs::OneMesh`] for a file a slicer is sent (#28199).
 #[allow(clippy::too_many_arguments)]
@@ -2798,15 +2838,7 @@ pub fn export_with_parts_as_noted(
     thumbnail: Option<&[u8]>,
 ) -> Result<(Vec<u8>, Vec<String>)> {
     let quality = quality.into();
-    // STEP and IGES write exact geometry, not a mesh: a compact flat-face mesh or a chord-only
-    // curved one is refused there, not dropped without a word (#24520, #25950). Every other
-    // format either writes it or is refused below.
-    if quality.planar == solidcraft_kernel::PlanarFaces::Compact && matches!(format, Format::Step | Format::Iges) {
-        return Err(IoError::Invalid("`flat_faces: compact` is for STL, 3MF and OBJ: STEP and IGES write exact geometry, not this mesh".into()));
-    }
-    if quality.curved == solidcraft_kernel::CurvedFaces::Chord && matches!(format, Format::Step | Format::Iges) {
-        return Err(IoError::Invalid("`curved_faces: chord` is for STL, 3MF and OBJ: STEP and IGES write exact geometry, not this mesh".into()));
-    }
+    refuse_mesh_options(quality, format)?;
     let sel = selected(state, bodies)?;
     let (bytes, notes) = match format {
         Format::StlBinary | Format::StlAscii => {
@@ -2846,14 +2878,14 @@ pub fn export_with_parts_as_noted(
             (files.obj.into_bytes(), notes)
         }
         Format::Step => {
-            let (bytes, notes, _) = export_step_bodies(&sel, name, meta, None, None)?;
+            let (bytes, notes, _) = export_step_bodies(&sel, name, meta, None, None, LengthUnit::Millimetre)?;
             (bytes, notes)
         }
         Format::Iges => {
             let (exact, notes) = exact_bodies(&sel, "IGES")?;
             let bs: Vec<solidcraft_kernel::ExportBody> =
                 exact.iter().map(|b| solidcraft_kernel::ExportBody { name: b.name.clone(), body: &b.body, color: b.body.color() }).collect();
-            (solidcraft_kernel::iges_export_bodies(&bs, &step_header(format!("{name}.igs"), meta))?.into_bytes(), notes)
+            (solidcraft_kernel::iges_export_bodies(&bs, &step_header(format!("{name}.igs"), meta, LengthUnit::Millimetre))?.into_bytes(), notes)
         }
         Format::ThreeMf | Format::ThreeMfTagged => {
             // The Save As Mesh dialog passes every body the user selected, including
@@ -2988,18 +3020,21 @@ pub enum StepAssemblyRoot {
     Component,
 }
 
-/// Options for writing a STEP assembly ([`step_assembly_with_options`]).
+/// Options for writing a STEP file: an assembly's ([`step_assembly_with_options`]), and the unit any
+/// STEP export writes its lengths in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StepAssemblyOptions {
     /// Keep the `:1`, `:2`, ... occurrence index suffix on exported STEP assembly occurrence names
     /// (default: `true`). `false` strips the trailing `:<n>` instance suffix to preserve clean base
     /// names for downstream CAE/EM tools (#31153).
     pub instance_suffix: bool,
+    /// The unit the file declares and its lengths are written in (default: millimetres).
+    pub length_unit: LengthUnit,
 }
 
 impl Default for StepAssemblyOptions {
     fn default() -> Self {
-        Self { instance_suffix: true }
+        Self { instance_suffix: true, length_unit: LengthUnit::Millimetre }
     }
 }
 
@@ -3117,7 +3152,8 @@ pub fn step_assembly_from(
             _ => return Err(IoError::Invalid("`structure: component` needs exactly one top-level occurrence".into())),
         },
     };
-    Ok((solidcraft_kernel::step_export_products(&products, start, &step_header(format!("{name}.step"), &doc.metadata))?.into_bytes(), notes))
+    let header = step_header(format!("{name}.step"), &doc.metadata, options.length_unit);
+    Ok((solidcraft_kernel::step_export_products(&products, start, &header)?.into_bytes(), notes))
 }
 
 /// An occurrence's placement as the STEP writer takes it: its rotation made exact
@@ -4104,11 +4140,11 @@ mod tests {
         let solid_body = st.bodies.iter().find(|b| b.name == solid).unwrap();
         let face = solidcraft_doc::naming::face_names(solid_body)[0].clone();
         let names = [(solid.clone(), [(face.clone(), "outer".to_string())].into())].into();
-        let (bytes, notes) = export_named_step(&st, &[], &names, false, "t", &Metadata::default()).unwrap();
+        let (bytes, notes) = export_named_step(&st, &[], &names, false, "t", &Metadata::default(), LengthUnit::Millimetre).unwrap();
         assert_eq!(String::from_utf8(bytes).unwrap().matches("ADVANCED_FACE('outer',").count(), 1);
         assert!(matches!(notes.as_slice(), [note] if note.starts_with(&format!("{mesh}: skipped: "))));
         let names = [(mesh, [(face, "outer".to_string())].into())].into();
-        assert!(export_named_step(&st, &[], &names, false, "t", &Metadata::default()).is_err());
+        assert!(export_named_step(&st, &[], &names, false, "t", &Metadata::default(), LengthUnit::Millimetre).is_err());
     }
 
     /// A refusal of an all-mesh STEP or IGES export names the first three meshes and counts the

@@ -801,7 +801,8 @@ impl BrepWriter<'_, '_, '_> {
         let mut associated = Vec::new();
         for (f, in_uv) in &pcurves {
             let surface = self.surface_id(*f)?;
-            associated.push(r(self.g.pcurve(surface, in_uv)));
+            let (on, _) = self.surface(*f)?;
+            associated.push(r(self.g.pcurve(surface, &on, in_uv)));
         }
         Ok(self.g.surface_curve(kind, curve_3d, associated, PreferredRep::Curve3d))
     }

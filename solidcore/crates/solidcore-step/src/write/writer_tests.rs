@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use super::{GeomWriter, Writer, real_into, real_text, text_hash};
+use super::{GeomWriter, LengthUnit, Writer, real_into, real_text, text_hash};
+use crate::geom::{Curve, Placement, Surface};
 use crate::p21::Param;
 
 /// The writer as it was, every part of an entity formatted on its own.
@@ -291,4 +292,51 @@ fn permitted_metadata_controls_are_encoded_without_loss() {
     assert_eq!(super::string("AB\t12"), "'AB\\X2\\0009\\X0\\12'");
     assert_eq!(super::string("B\n2\r3"), "'B\\X2\\000A\\X0\\2\\X2\\000D\\X0\\3'");
     assert_eq!(super::string("PN-12"), "'PN-12'");
+}
+
+/// In an inch file a cylinder's radius, place and height are inches and its angle stays an angle:
+/// a line up a radius 25.4 cylinder at v = 50.8 mm, on the 2D point (0.5, 2). A conic there would
+/// not stay one, as only its v scales, so it is counted as not finite and never written as a wrong
+/// curve; on a plane both scale and a circle stays a circle.
+#[test]
+fn lengths_are_in_the_writers_unit_and_angles_are_not() {
+    let position = Placement { origin: [0.0, 0.0, 127.0], axis: [0.0, 0.0, 1.0], ref_direction: [1.0, 0.0, 0.0] };
+    let cylinder = Surface::Cylinder { position: position.clone(), radius: 25.4 };
+    let up = Curve::Line { origin: [0.5, 50.8, 0.0], direction: [0.0, 1.0, 0.0], magnitude: 254.0 };
+    let circle = Curve::Circle { position: position.clone(), radius: 12.7 };
+    let write = |on: &Surface, curve: &Curve| {
+        let mut w = Writer::new().in_unit(LengthUnit::Inch);
+        let mut g = GeomWriter::new(&mut w);
+        let surface = g.surface(on);
+        g.pcurve(surface, on, curve);
+        (w.non_finite(), w.into_text())
+    };
+    let (non_finite, text) = write(&cylinder, &up);
+    assert_eq!(non_finite, 0);
+    for part in ["CARTESIAN_POINT('',(0.0,0.0,5.0))", ",1.0);\n", "CARTESIAN_POINT('',(0.5,2.0))", "DIRECTION('',(0.0,1.0))", ",10.0);\n"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_ne!(write(&cylinder, &circle).0, 0);
+    let (non_finite, text) = write(&Surface::Plane { position }, &circle);
+    assert_eq!(non_finite, 0);
+    assert!(text.contains("CIRCLE('',#") && text.contains(",0.5);\n"), "{text}");
+}
+
+/// The inch is a conversion-based unit of 25.4 millimetres with a simple factor, and the metre an
+/// SI unit without a prefix. Asking again gives the same entity.
+#[test]
+fn a_length_unit_is_written_once() {
+    let mut w = Writer::new().in_unit(LengthUnit::Inch);
+    let id = w.length_unit();
+    assert_eq!(w.length_unit(), id);
+    assert_eq!(
+        w.into_text(),
+        "#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+         #2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#1);\n\
+         #3=DIMENSIONAL_EXPONENTS(1.0,0.0,0.0,0.0,0.0,0.0,0.0);\n\
+         #4=(CONVERSION_BASED_UNIT('INCH',#2)LENGTH_UNIT()NAMED_UNIT(#3));\n"
+    );
+    let mut w = Writer::new().in_unit(LengthUnit::Metre);
+    w.length_unit();
+    assert_eq!(w.into_text(), "#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.));\n");
 }
