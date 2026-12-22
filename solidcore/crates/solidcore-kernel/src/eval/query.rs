@@ -37,6 +37,10 @@ use crate::math::{Vec2, Vec3};
 use crate::nurbs::math::{CPoint, NOW, NOZ};
 use crate::prism::profile::{Loop2, Seg2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE};
 
+mod edge_bend;
+
+pub use edge_bend::EdgeBend;
+
 /// Most pieces an edge is cut into by [`Query::edge_points`].
 const MAX_EDGE_POINTS: usize = 4096;
 /// Most halvings of one piece of an edge in [`Query::edge_points`].
@@ -783,39 +787,18 @@ impl Query {
         }
     }
 
-    /// Whether edge `e` at parameter `t` meets its two adjacent faces (`face0`, `face1`, each
-    /// `(face_index, face_forward, use_forward)`) convexly by more than the angle whose cosine is
-    /// `cos_max`.
+    /// Whether edge `e` at parameter `t` meets its two adjacent faces (`sides`) convexly by more
+    /// than the angle whose cosine is `cos_max`.
     fn edge_sharp_convex_at(
         &self,
         e: usize,
-        face0: (usize, bool, bool),
-        face1: (usize, bool, bool),
+        sides: [edge_bend::Side; 2],
         t: f64,
         cos_max: f64,
         accept: f64,
     ) -> Option<bool> {
-        let (f0, f0_fwd, u0_fwd) = face0;
-        let (f1, f1_fwd, u1_fwd) = face1;
-        let (pt, deriv) = self.edge_at(e, t)?;
-        let tang = deriv.normalized()?;
-        let n0 = self
-            .face_uv(f0, pt, accept)
-            .and_then(|uv| self.face_normal(f0, uv))?;
-        let n1 = self
-            .face_uv(f1, pt, accept)
-            .and_then(|uv| self.face_normal(f1, uv))?;
-        if n0.dot(n1) >= cos_max {
-            return Some(false);
-        }
-        // In-face direction from edge `e` into each face: `natural_normal x loop_tangent`.
-        let nat0 = if f0_fwd { n0 } else { -n0 };
-        let nat1 = if f1_fwd { n1 } else { -n1 };
-        let u0 = if u0_fwd { tang } else { -tang };
-        let u1 = if u1_fwd { tang } else { -tang };
-        let in0 = nat0.cross(u0);
-        let in1 = nat1.cross(u1);
-        Some(in0.dot(n1) < 0.0 && in1.dot(n0) < 0.0)
+        let fold = self.fold_at(e, sides, t, accept)?;
+        Some(fold.cos() < cos_max && fold.is_convex())
     }
 
     /// Parameter spans `[t_lo, t_hi]` along manifold edges of the body whose two adjacent faces
@@ -834,47 +817,14 @@ impl Query {
         let cos_max = det::cos(min_angle_rad);
         let mut out = Vec::new();
         for (e, edge) in self.record.edges.iter().enumerate() {
-            // Collect up to two distinct adjacent faces.
-            let mut f0: Option<usize> = None;
-            let mut f1: Option<usize> = None;
-            let mut more = false;
-            for &f in &edge.faces {
-                if f0 == Some(f) || f1 == Some(f) {
-                    continue;
-                }
-                if f0.is_none() {
-                    f0 = Some(f);
-                } else if f1.is_none() {
-                    f1 = Some(f);
-                } else {
-                    more = true;
-                    break;
-                }
-            }
-            let (Some(f0), Some(f1)) = (f0, f1) else {
+            let Some(sides) = self.edge_sides(e) else {
                 continue;
             };
-            if more {
-                continue;
-            }
-            let Some(u0_fwd) = self.unique_edge_use_forward(f0, e) else {
-                continue;
-            };
-            let Some(u1_fwd) = self.unique_edge_use_forward(f1, e) else {
-                continue;
-            };
-            let Some(f0_fwd) = self.record.faces.get(f0).and_then(|f| f.forward) else {
-                continue;
-            };
-            let Some(f1_fwd) = self.record.faces.get(f1).and_then(|f| f.forward) else {
-                continue;
-            };
+            let [(f0, ..), (f1, ..)] = sides;
             let [t0, t1] = edge.interval;
             if !(t0.is_finite() && t1.is_finite() && t1 > t0) {
                 continue;
             }
-            let face0 = (f0, f0_fwd, u0_fwd);
-            let face1 = (f1, f1_fwd, u1_fwd);
             let both_planes = matches!(
                 (
                     self.record.faces.get(f0).and_then(|f| f.surface.as_ref()),
@@ -884,7 +834,7 @@ impl Query {
             );
             if both_planes {
                 let mid = 0.5 * (t0 + t1);
-                if self.edge_sharp_convex_at(e, face0, face1, mid, cos_max, accept) == Some(true) {
+                if self.edge_sharp_convex_at(e, sides, mid, cos_max, accept) == Some(true) {
                     out.push((e, [t0, t1]));
                 }
                 continue;
@@ -901,8 +851,7 @@ impl Query {
                     _ => k as f64 / SAMPLES as f64,
                 };
                 let t = t0 + dt * frac;
-                if let Some(sharp) = self.edge_sharp_convex_at(e, face0, face1, t, cos_max, accept)
-                {
+                if let Some(sharp) = self.edge_sharp_convex_at(e, sides, t, cos_max, accept) {
                     evaluated += 1;
                     *slot = sharp;
                 }
