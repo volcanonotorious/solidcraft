@@ -21,7 +21,11 @@
 //! does, but an `Unported` one propagates. There is no recursion and no unbounded
 //! loop (7 and 65 fixed samples).
 
+use crate::blend::fillet_corner::p3::FilletCorner;
+use crate::blend::fillet_corner::topology::same_convexity_edges_round_vertex;
 use crate::blend::fillet_executive::session::SolverObject;
+use crate::blend::fillet_solver::p1::FilletSolver;
+use crate::blend::ids::FilletCornerKind;
 use crate::blend::round_room::RoundRefusal;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::blend::BlendFailure;
@@ -34,6 +38,7 @@ use crate::math::det;
 use crate::math::{Point3, Vec3, EFF_ZERO_RAD, EFF_ZERO_SQRT, PI};
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::{gamma, NOW};
+use crate::query::api_queries::edge_inward;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::Surface;
@@ -189,6 +194,167 @@ fn oblique_end_reach(
     })
 }
 
+/// (not upstream, tangency-labs/solidcraft#35929) The ends of `solver`'s edge the round runs on
+/// past until the body's own faces have cut it: the vertices among `corners` where it is the only
+/// blended edge of more than three, all of its convexity, which `make_nx1_corner_topology` leaves
+/// to the global merge.
+pub(crate) fn lone_ends(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &FilletSolver,
+    corners: &[FilletCorner],
+) -> Result<Vec<VertexId>> {
+    let Some(filleted) = solver
+        .edgeuse(0)?
+        .map(|eu| eu::edge(target, eu))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(Vec::new());
+    };
+    let mut ends = Vec::new();
+    for corner in corners {
+        if corner.kind != FilletCornerKind::NByOne {
+            continue;
+        }
+        let (Some(v), Some(&[blended]), Some(all)) = (
+            corner.vertex,
+            corner.solver_eus.as_deref(),
+            corner.all_eus.as_deref(),
+        ) else {
+            continue;
+        };
+        if all.len() <= 3 || eu::edge(target, blended)? != Some(filleted) {
+            continue;
+        }
+        let mut one_convexity = true;
+        for &other in all {
+            let Some(e) = eu::edge(target, other)? else {
+                continue;
+            };
+            if e == filleted {
+                continue;
+            }
+            // an edge whose convexity is not told leaves the round its default reach
+            match same_convexity_edges_round_vertex(k, target, blended, e) {
+                Ok(true) => {}
+                Err(e) if e.is_cancelled() => return Err(e),
+                Ok(false) | Err(_) => {
+                    one_convexity = false;
+                    break;
+                }
+            }
+        }
+        if one_convexity {
+            ends.push(v);
+        }
+    }
+    Ok(ends)
+}
+
+/// (not upstream, tangency-labs/solidcraft#35929) How far past its end at one of `lone_ends` the
+/// round has to run to leave the body there ([`lone_ends`]). No end face closes the round at such
+/// a vertex: it runs on past it until the body's faces have cut it, and one that stops short
+/// leaves its trim open.
+///
+/// In a section square to the filleted edge, `s` past the vertex, the round takes off what lies
+/// between the wedge's corner and the ball's circle, and the body's outline there is a chain of
+/// segments between the points where the vertex's other edges pierce the section. What the wedge
+/// has past the circle is convex, so a segment whose two ends lie in it does: the round has left
+/// the body once every one of those points has. An edge at the angle `theta` to the filleted
+/// edge's line run on past the vertex is `s tan(theta)` from it, and the circle (radius `r`, its
+/// centre `D = r / sin(phi / 2)` along the bisector of the wedge's angle `phi`) begins at
+/// `D cos(psi) - sqrt(r^2 - D^2 sin^2(psi))` from the corner, `psi` the edge's angle from the
+/// bisector in the section. An edge on one of the filleted edge's own faces (`psi = phi / 2`)
+/// meets the circle at its rail, as [`oblique_end_reach`] has it.
+///
+/// Returns `0.0` where the round runs past none of `lone_ends`, or no straight edge there leaves
+/// the vertex backward past the filleted edge.
+fn lone_end_reach(
+    k: &Kernel,
+    target: &mut Brep,
+    edge_id: EdgeId,
+    edge_faces: [Option<FaceId>; 2],
+    lone_ends: &[VertexId],
+    radius: f64,
+) -> Result<f64> {
+    // [`oblique_end_reach`]'s cap on the cotangent of a near-collinear edge
+    const MIN_SLOPE_SIN: f64 = 1.0e-3;
+    let [Some(face0), Some(face1)] = edge_faces else {
+        return Ok(0.0);
+    };
+    let mut max_along = 0.0_f64;
+    for &v in lone_ends {
+        let Some(t_fil) = leaving_tangent(k, target, edge_id, v)? else {
+            continue;
+        };
+        // the wedge: the unit directions into its two faces, square to the filleted edge, with
+        // the bisector along their sum and `2 sin(phi / 2)` the length of their difference
+        let into = [
+            edge_inward(k, target, edge_id, face0),
+            edge_inward(k, target, edge_id, face1),
+        ];
+        let (bisector, sin_half) = match into {
+            [Ok(a), Ok(b)] => match (a.unitize(), b.unitize()) {
+                (Ok(a), Ok(b)) => ((a + b).unitize(), 0.5 * (a - b).length()),
+                _ => continue,
+            },
+            [Err(e), _] | [_, Err(e)] if e.is_unported_or_cancelled() => return Err(e),
+            _ => continue,
+        };
+        // faces in one plane have no bisector, faces folded onto each other no room for a ball
+        let Ok(bisector) = bisector else {
+            continue;
+        };
+        if sin_half <= EFF_ZERO_RAD {
+            continue;
+        }
+        let centre = radius / sin_half;
+        for far in vertex::edges(target, v, None)? {
+            k.check_cancelled(OP)?;
+            if far == edge_id || edge::is_closed(target, far)? {
+                continue;
+            }
+            let Some(t_far) = leaving_tangent(k, target, far, v)? else {
+                continue;
+            };
+            let cos_back = t_far.dot(-t_fil);
+            let across = t_far + t_fil * cos_back;
+            let sin_theta = across.length();
+            // not backward, or the filleted edge's own line run on (a smooth continuation)
+            if cos_back <= 0.0 || sin_theta <= EFF_ZERO_RAD {
+                continue;
+            }
+            let Some(far_curve) = edge::curve(target, far)? else {
+                continue;
+            };
+            let (Some(a), Some(b)) = edge::start_end_vertices(target, far)? else {
+                continue;
+            };
+            let chord = vertex::point(target, a)?.distance(vertex::point(target, b)?);
+            if !straight_side(far_curve, chord) {
+                continue;
+            }
+            // from the wedge's corner to the ball's circle, along the edge's side of the section
+            let along_bisector = centre * (across.dot(bisector) / sin_theta);
+            let off_bisector2 = centre * centre - along_bisector * along_bisector;
+            // an edge on the wedge's own face touches the circle at the rail: no root there but
+            // for roundoff
+            let root = smos_max(radius * radius - off_bisector2, 0.0).sqrt();
+            let to_circle = along_bisector - root;
+            let proj = to_circle * (cos_back / smos_max(sin_theta, MIN_SLOPE_SIN));
+            if proj.is_finite() {
+                max_along = smos_max(max_along, proj);
+            }
+        }
+    }
+    Ok(if max_along > 0.0 {
+        2.0 * max_along + radius
+    } else {
+        0.0
+    })
+}
+
 /// `sm_ExtendTraceToItsRails(pFS)` (fork, WR-609/WR-610): sets the solver's trace reach
 /// ([`crate::blend::fillet_solver::p1::FilletSolver::set_trace_reach`]) when the default
 /// extension does not reach as far as its rails can lie from the filleted edge.
@@ -200,7 +366,8 @@ fn oblique_end_reach(
 /// the edge's ends, 65 samples), in the parameter directions that run across the edge
 /// (not mostly along it, by the edge's UV direction at its middle scaled to 3D). A
 /// solver the default reach covers is left as it is. `target` holds the solver's edge
-/// uses; their UV trim curves are made when missing.
+/// uses; their UV trim curves are made when missing. `lone_ends` are the filleted edge's ends
+/// the round runs on past until the body's faces have cut it ([`lone_end_reach`]).
 ///
 /// # Errors
 ///
@@ -211,6 +378,7 @@ pub(crate) fn extend_trace_to_its_rails(
     k: &Kernel,
     target: &mut Brep,
     solver: &mut SolverObject,
+    lone_ends: &[VertexId],
 ) -> Result<()> {
     let base = solver.base();
     let (Some(first), Some(second)) = (base.surface(0)?, base.surface(1)?) else {
@@ -323,6 +491,10 @@ pub(crate) fn extend_trace_to_its_rails(
         radius / det::tan(angle / 2.0),
         radius,
     )?;
+    let along_reach = smos_max(
+        along_reach,
+        lone_end_reach(k, target, edge_id, edge_faces, lone_ends, radius)?,
+    );
 
     // Each base surface's parameter directions that run across or along the edge (by the
     // edge's direction on it in 3D proportions), and whether the default reaches.
@@ -500,7 +672,7 @@ mod tests {
         };
         // a base law has no value anywhere (LawHasNoValue, SM_ERR = 1001)
         vr.law = FilletLaw::new(FilletLawKind::Base);
-        let result = extend_trace_to_its_rails(&k, objects.target, solver);
+        let result = extend_trace_to_its_rails(&k, objects.target, solver, &[]);
         assert!(
             matches!(
                 result.as_ref().map_err(SolidError::blend_failure),
@@ -541,7 +713,7 @@ mod tests {
         };
         let box_objects = &mut box_session.objects;
         let box_solver = box_objects.solvers[box_sid.0 as usize].as_mut().unwrap();
-        extend_trace_to_its_rails(&k, box_objects.target, box_solver).unwrap();
+        extend_trace_to_its_rails(&k, box_objects.target, box_solver, &[]).unwrap();
         assert_eq!(box_solver.base().trace_reach_along, 0.0);
 
         // Extruded polygon with a 3x45° chamfer meeting a sloped outer wall (-24,40)-(0,3):
@@ -593,7 +765,7 @@ mod tests {
         };
         let objects = &mut session.objects;
         let solver = objects.solvers[sid.0 as usize].as_mut().unwrap();
-        extend_trace_to_its_rails(&k, objects.target, solver).unwrap();
+        extend_trace_to_its_rails(&k, objects.target, solver, &[]).unwrap();
         let expected_min = 2.0 * (61.0 / 13.0) + 1.0 - 1e-6;
         assert!(
             solver.base().trace_reach_along >= expected_min,
@@ -643,7 +815,7 @@ mod tests {
             };
             let objects = &mut session.objects;
             let solver = objects.solvers[sid.0 as usize].as_mut().unwrap();
-            extend_trace_to_its_rails(k, objects.target, solver).unwrap();
+            extend_trace_to_its_rails(k, objects.target, solver, &[]).unwrap();
             solver.base().trace_reach_along
         };
 

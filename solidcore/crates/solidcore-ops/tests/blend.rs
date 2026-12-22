@@ -24083,34 +24083,464 @@ fn two_rounds_at_a_vertex_of_four_edges_are_mitred_onto_the_face_between() {
 /// The same vertex with a round of 1 along y and of 0.1 along x. The narrow round's rail on
 /// its other face y = 0 is the line w = 0.1; the wide round's cylinder crosses that line at
 /// x = 1 - sqrt(1 - 0.9^2) = 0.564, where x + y > w: inside the face y = 0, short of the cut.
-/// So the crease leaves the narrow round across that rail before it reaches the cut, and the
-/// corner is not the mitre that ends on the cut: refused, saying so, the body as it was.
-/// (With radii 1 and 1 the same crossing is at x = 0, w = 1: past the cut, where x + y < w.)
+/// So the crease leaves the narrow round across that rail before it reaches the cut: the wide
+/// round runs on past the vertex to the cut, and the narrow one ends on it, its rail there
+/// ending at (0.564, 0, 9.9). They take what [`rounds_take`] has of the two, whichever is picked
+/// first, and as a cavity's (concave) rounds they add it. (With radii 1 and 1 the same crossing
+/// is at x = 0, w = 1: past the cut, where x + y < w.)
 #[test]
-fn a_crease_that_leaves_a_round_before_the_face_between_is_refused_in_words() {
+fn a_crease_that_leaves_a_round_before_the_face_between_ends_that_round_on_the_other() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
     rig_fixes();
-    let body = block_cut_through_a_top_corner();
-    let before = volume(&body);
-    let edges = [
-        edge_at(&body, [0.0, 10.0, 10.0]),
-        edge_at(&body, [10.0, 0.0, 10.0]),
-    ];
-    match blend(
-        &body,
-        Blend::Round,
-        &edges,
-        &[1.0, 0.1],
-        &[],
-        Corners::Filled,
-    ) {
-        Err(Error::CornerUnsupported {
-            why: Some(why),
-            at: Some(at),
-        }) if why.contains("the rounds' crease leaves that round before it reaches that face")
-            && at == [0.0, 0.0, 10.0] => {}
-        other => panic!("refused as {other:?}"),
+    let s = 1.0 / 3.0_f64.sqrt();
+    // the cut block's planes, the edges of length `l` from x = y = 0
+    let planes = |l: f64| {
+        let n = |x, y, z| Vec3::new(x, y, z);
+        [
+            (n(-1.0, 0.0, 0.0), 0.0),
+            (n(0.0, -1.0, 0.0), 0.0),
+            (n(0.0, 0.0, 1.0), 10.0),
+            (n(1.0, 0.0, 0.0), l),
+            (n(0.0, 1.0, 0.0), l),
+            (n(0.0, 0.0, -1.0), 0.0),
+            (n(-s, -s, -s), -10.0 * s),
+        ]
+    };
+    let rounds_of = |planes: &[(Vec3, f64)]| {
+        [
+            RoundedWedge::new(planes[0], planes[2], 1.0),
+            RoundedWedge::new(planes[1], planes[2], 0.1),
+        ]
+    };
+    for swap in [false, true] {
+        let round = |body: &Body, at: f64| {
+            let mut edges = [
+                edge_at(body, [0.0, at, 10.0]),
+                edge_at(body, [at, 0.0, 10.0]),
+            ];
+            let mut radii = [1.0, 0.1];
+            if swap {
+                edges.reverse();
+                radii.reverse();
+            }
+            blend(body, Blend::Round, &edges, &radii, &[], Corners::Filled).unwrap();
+            assert!(body.check(CheckLevel::All).unwrap().is_valid());
+            volume(body)
+        };
+        let body = block_cut_through_a_top_corner();
+        let all = planes(20.0);
+        let expected = volume(&body) - rounds_take(&all, &rounds_of(&all));
+        let actual = round(&body, 10.0);
+        assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+        vertex_at(&body, [1.0 - 0.19_f64.sqrt(), 0.0, 9.9]);
+
+        // the cavity's faces are the cut block's, its edges 10 long in the block around it
+        let block = make_box([-5.0, -5.0, 2.0], [15.0, 15.0, 13.0]).unwrap();
+        let cavity = boolean(block, block_cut_through_a_top_corner(), BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let inner = planes(10.0);
+        let expected = volume(&cavity) + rounds_take(&inner, &rounds_of(&inner));
+        let actual = round(&cavity, 5.0);
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "cavity: {actual} != {expected}"
+        );
     }
-    assert_eq!(volume(&body), before);
+}
+
+/// A convex edge's round as the convex set it leaves of the wedge between its two planes: the
+/// planes' outward unit normals `n`, the ball's axis through `centre` along `axis`, the wedge's
+/// outward bisector `out` and `across` square to both, and `beta` the angle from `out` to each
+/// normal.
+struct RoundedWedge {
+    n: [Vec3; 2],
+    r: f64,
+    centre: Vec3,
+    axis: Vec3,
+    out: Vec3,
+    across: Vec3,
+    beta: f64,
+}
+
+impl RoundedWedge {
+    /// The round of radius `r` between the planes `p` and `q` (`n . x = d`, `n` outward).
+    fn new(p: (Vec3, f64), q: (Vec3, f64), r: f64) -> Self {
+        let axis = p.0.cross(q.0).unitize().unwrap();
+        let out = (p.0 + q.0).unitize().unwrap();
+        // r inside both planes: p.0 . c = p.1 - r and q.0 . c = q.1 - r, c in their span
+        let (dp, dq, g) = (p.1 - r, q.1 - r, p.0.dot(q.0));
+        let det = 1.0 - g * g;
+        let centre = p.0 * ((dp - g * dq) / det) + q.0 * ((dq - g * dp) / det);
+        Self {
+            n: [p.0, q.0],
+            r,
+            centre,
+            axis,
+            out,
+            across: axis.cross(out),
+            beta: det::acos(p.0.dot(out)),
+        }
+    }
+
+    /// How far `x` is outside the set (negative inside): the largest `m . (x - c) - r` over the
+    /// unit vectors `m` from one normal to the other.
+    fn outside(&self, x: Vec3) -> f64 {
+        let w = x - self.centre;
+        let (u, v) = (w.dot(self.out), w.dot(self.across));
+        let a = det::atan2(v, u).clamp(-self.beta, self.beta);
+        u * det::cos(a) + v * det::sin(a) - self.r
+    }
+
+    /// The part `[lo, hi]` of the line `x + t d` in the set, which is convex: its ends are where
+    /// the line crosses a plane or the ball's cylinder on the set's boundary.
+    fn chord(&self, x: Vec3, d: Vec3) -> [f64; 2] {
+        const FAR: f64 = 1e6;
+        let mut ends = Vec::new();
+        for n in self.n {
+            let slope = n.dot(d);
+            if slope.abs() > 1e-12 {
+                ends.push((self.r - (x - self.centre).dot(n)) / slope);
+            }
+        }
+        let flat = |w: Vec3| w - self.axis * w.dot(self.axis);
+        let (w, e) = (flat(x - self.centre), flat(d));
+        let (a, b, c) = (e.dot(e), w.dot(e), w.dot(w) - self.r * self.r);
+        let root = (b * b - a * c).max(0.0).sqrt();
+        ends.extend([(-b - root) / a, (-b + root) / a]);
+        ends.retain(|&t| self.outside(x + d * t).abs() < 1e-9);
+        let lo = if self.outside(x - d * FAR) <= 0.0 {
+            -FAR
+        } else {
+            ends.iter().copied().fold(FAR, f64::min)
+        };
+        let hi = if self.outside(x + d * FAR) <= 0.0 {
+            FAR
+        } else {
+            ends.iter().copied().fold(-FAR, f64::max)
+        };
+        [lo, hi]
+    }
+}
+
+/// What `rounds`, one after the other, take off the convex body inside `planes`. A line along a
+/// round's axis meets a convex body in one piece, and what each earlier round left of the body is
+/// convex too, so a round takes the integral, over its section between the wedge's corner and the
+/// ball's circle, of the length of that piece: in polar coordinates about the ball's centre, from
+/// the circle to the nearer plane at `r / cos(beta - |a|)`.
+fn rounds_take(planes: &[(Vec3, f64)], rounds: &[RoundedWedge]) -> f64 {
+    let rule = gauss_legendre(8);
+    let mut taken = 0.0;
+    for (i, round) in rounds.iter().enumerate() {
+        let left = |x: Vec3| {
+            let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+            for &(n, d) in planes {
+                let (slope, room) = (n.dot(round.axis), d - n.dot(x));
+                if slope > 1e-12 {
+                    hi = hi.min(room / slope);
+                } else if slope < -1e-12 {
+                    lo = lo.max(room / slope);
+                }
+            }
+            for earlier in &rounds[..i] {
+                let [from, to] = earlier.chord(x, round.axis);
+                (lo, hi) = (lo.max(from), hi.min(to));
+            }
+            (hi - lo).max(0.0)
+        };
+        const PANELS: [usize; 2] = [24, 8];
+        for side in [-1.0, 1.0] {
+            let da = round.beta / PANELS[0] as f64;
+            for p in 0..PANELS[0] {
+                for &(xa, wa) in &rule {
+                    let a = da * (p as f64 + 0.5 + 0.5 * xa);
+                    let dir = round.out * det::cos(a) + round.across * (side * det::sin(a));
+                    let deep = round.r / det::cos(round.beta - a) - round.r;
+                    let dq = deep / PANELS[1] as f64;
+                    for q in 0..PANELS[1] {
+                        for &(xq, wq) in &rule {
+                            let rho = round.r + dq * (q as f64 + 0.5 + 0.5 * xq);
+                            taken +=
+                                0.25 * wa * da * wq * dq * rho * left(round.centre + dir * rho);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    taken
+}
+
+/// How far [`drafted_hub`]'s sides are from its axis at mid height.
+const HUB_APOTHEM: f64 = 10.825318;
+
+/// A hexagonal hub 9.5 high about z = 0, [`HUB_APOTHEM`] from its axis to each side at mid height and
+/// drafted inward by `draft` degrees both ways from there, with the planes that bound it: its
+/// sides, upper then lower for each of the outward directions at 60 degrees times 1 to 6 (so the
+/// first two directions meet at x = 0, y > 0), then its top and its bottom.
+fn drafted_hub(draft: f64) -> (Body, Vec<(Vec3, f64)>) {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+    let around = 2.0 * HUB_APOTHEM / 3.0_f64.sqrt();
+    let at = |i: usize| {
+        let a = (90.0 + 60.0 * i as f64).to_radians();
+        [around * det::cos(a), around * det::sin(a), 0.0]
+    };
+    let profile: Vec<Curve> = (0..6)
+        .map(|i| Curve::Line {
+            start: at(i),
+            end: at(i + 1),
+        })
+        .collect();
+    let half = |up: f64| {
+        extrude(
+            &profile,
+            [0.0, 0.0, up],
+            4.75,
+            draft.to_radians(),
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let body = boolean(half(1.0), half(-1.0), BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    let t = det::tan(draft.to_radians());
+    let long = (1.0 + t * t).sqrt();
+    let mut planes = Vec::new();
+    for i in 1..=6 {
+        let a = (60.0 * f64::from(i)).to_radians();
+        for up in [1.0, -1.0] {
+            let n = Vec3::new(det::cos(a), det::sin(a), up * t) * (1.0 / long);
+            planes.push((n, HUB_APOTHEM / long));
+        }
+    }
+    planes.push((Vec3::new(0.0, 0.0, 1.0), 4.75));
+    planes.push((Vec3::new(0.0, 0.0, -1.0), 4.75));
+    (body, planes)
+}
+
+/// The hub's edges at its vertex V = (0, 12.5, 0): the mid-height creases to x < 0 and to x > 0,
+/// and the corner edges above and below, each with the places of its two planes in
+/// [`drafted_hub`]'s.
+fn hub_edges(body: &Body, draft: f64) -> [(usize, [usize; 2]); 4] {
+    let down = 2.4 * 2.0 / 3.0_f64.sqrt() * det::tan(draft.to_radians());
+    [
+        (edge_at(body, [-1.299038, 11.75, 0.0]), [2, 3]),
+        (edge_at(body, [1.299038, 11.75, 0.0]), [0, 1]),
+        (edge_at(body, [0.0, 12.5 - down, 2.4]), [0, 2]),
+        (edge_at(body, [0.0, 12.5 - down, -2.4]), [1, 3]),
+    ]
+}
+
+/// (tangency-labs/solidcraft#35929) A drafted hexagon's corner edge rounded alone: at V, where
+/// four edges of one convexity meet, no face ends the round, so it runs on below mid height until
+/// it has left the body across the corner edge there, which stands `2 draft'` off its line. The
+/// round's circle begins `r (1 / sin 60 - 1)` from the corner, so at 2 degrees it runs
+/// 1.9 `r` past V and at 1 degree 3.8 `r`, where it used to stop at half the edge's length, and
+/// failed at the larger radii. What it takes is [`rounds_take`]'s.
+#[test]
+fn a_round_alone_at_a_vertex_of_four_edges_runs_on_until_it_leaves_the_body() {
+    rig_fixes();
+    for draft in [1.0_f64, 2.0, 5.0] {
+        for r in [0.3, 1.27] {
+            for picked in 0..4 {
+                let (body, planes) = drafted_hub(draft);
+                let before = volume(&body);
+                let (e, [p, q]) = hub_edges(&body, draft)[picked];
+                let what = format!("draft {draft}, r {r}, edge {picked}");
+                blend(&body, Blend::Round, &[e], &[r], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                assert!(body.check(CheckLevel::All).unwrap().is_valid(), "{what}");
+                let round = RoundedWedge::new(planes[p], planes[q], r);
+                let (taken, expected) = (before - volume(&body), rounds_take(&planes, &[round]));
+                assert!(
+                    (taken - expected).abs() < 1e-6,
+                    "{what}: {taken} != {expected}"
+                );
+            }
+        }
+    }
+}
+
+/// (tangency-labs/solidcraft#35929) A drafted hexagon's corner edge rounded together with the
+/// mid-height crease beside it: the wide corner edge's round runs on past V over the crease's
+/// other face, and the crease's narrow one ends on it there, short of the face between the two
+/// edges not rounded. The corner used to be refused at every size; the rounds are built in turns,
+/// the corner edge's first, whichever was picked first, and take together what [`rounds_take`]
+/// has of the two.
+#[test]
+fn a_narrow_round_ends_on_the_wide_one_beside_it_at_a_vertex_of_four_edges() {
+    rig_fixes();
+    for draft in [1.0_f64, 2.0, 5.0] {
+        // the corner edge's radius and the crease's
+        for (corner, crease) in [(0.1, 0.1), (0.3, 0.3), (1.27, 1.27), (0.1, 2.5)] {
+            for swap in [false, true] {
+                let (body, planes) = drafted_hub(draft);
+                let before = volume(&body);
+                let [(e, [a, b]), _, (f, [c, d]), _] = hub_edges(&body, draft);
+                let (mut edges, mut radii) = ([e, f], [crease, corner]);
+                if swap {
+                    edges.reverse();
+                    radii.reverse();
+                }
+                let what = format!("draft {draft}, r {corner} and {crease}, swap {swap}");
+                let made = blend(&body, Blend::Round, &edges, &radii, &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                assert_eq!(made.dropped, [false, false], "{what}");
+                assert_eq!(made.made.len(), 2, "{what}");
+                assert!(body.check(CheckLevel::All).unwrap().is_valid(), "{what}");
+                let rounds = [
+                    RoundedWedge::new(planes[c], planes[d], corner),
+                    RoundedWedge::new(planes[a], planes[b], crease),
+                ];
+                let (taken, expected) = (before - volume(&body), rounds_take(&planes, &rounds));
+                assert!(
+                    (taken - expected).abs() < 1e-6,
+                    "{what}: {taken} != {expected}"
+                );
+            }
+        }
+    }
+}
+
+/// (tangency-labs/solidcraft#35929) Every upper corner edge of the drafted hexagon rounded with
+/// every other crease: each crease ends on a corner edge's round at both its ends, so the turns
+/// are split at all six vertices, not only at the first the kernel refuses.
+#[test]
+fn narrow_rounds_end_on_the_wide_ones_at_both_their_ends() {
+    rig_fixes();
+    const DRAFT: f64 = 2.0;
+    let (body, planes) = drafted_hub(DRAFT);
+    let before = volume(&body);
+    let down = 2.4 * 2.0 / 3.0_f64.sqrt() * det::tan(DRAFT.to_radians());
+    // `i` sixths of a turn on from V: the corner edge lies between sides i and i + 1, the crease
+    // to its left on side i + 1
+    let at = |x: f64, y: f64, z: f64, i: usize| {
+        let a = (60.0 * i as f64).to_radians();
+        let (c, s) = (det::cos(a), det::sin(a));
+        edge_at(&body, [x * c - y * s, x * s + y * c, z])
+    };
+    let mut edges = Vec::new();
+    let mut rounds = Vec::new();
+    for i in 0..6 {
+        edges.push(at(0.0, 12.5 - down, 2.4, i));
+        rounds.push(RoundedWedge::new(
+            planes[2 * i],
+            planes[2 * ((i + 1) % 6)],
+            1.27,
+        ));
+    }
+    for i in [0, 2, 4] {
+        edges.push(at(-1.299038, 11.75, 0.0, i));
+        let side = 2 * ((i + 1) % 6);
+        rounds.push(RoundedWedge::new(planes[side], planes[side + 1], 1.27));
+    }
+    let made = blend(&body, Blend::Round, &edges, &[1.27], &[], Corners::Filled).unwrap();
+    assert_eq!(made.made.len(), 9);
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+    let (taken, expected) = (before - volume(&body), rounds_take(&planes, &rounds));
+    assert!((taken - expected).abs() < 1e-6, "{taken} != {expected}");
+}
+
+/// (tangency-labs/solidcraft#35929) The drafted hexagon as a closed hollow in a block: its edges
+/// are concave and their rounds fill what the hub's take. The corner edge and the crease used to
+/// be refused as a convex and a concave round: each round was taken from the side of the face its
+/// edge's first use was on, the material's for one and the hollow's for the other.
+#[test]
+fn rounds_beside_each_other_in_a_closed_hollow_are_of_one_convexity() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+    rig_fixes();
+    const DRAFT: f64 = 2.0;
+    for r in [0.3, 1.27] {
+        let (hub, planes) = drafted_hub(DRAFT);
+        let block = make_box([-20.0, -20.0, -10.0], [40.0, 40.0, 20.0]).unwrap();
+        let body = boolean(block, hub, BooleanOp::Subtract).unwrap().unwrap();
+        let before = volume(&body);
+        let [(crease, [a, b]), _, (corner, [c, d]), _] = hub_edges(&body, DRAFT);
+        let edges = [crease, corner];
+        blend(&body, Blend::Round, &edges, &[r], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("r {r}: {e:?}"));
+        assert!(body.check(CheckLevel::All).unwrap().is_valid(), "r {r}");
+        let rounds = [
+            RoundedWedge::new(planes[c], planes[d], r),
+            RoundedWedge::new(planes[a], planes[b], r),
+        ];
+        let (added, expected) = (volume(&body) - before, rounds_take(&planes, &rounds));
+        assert!(
+            (added - expected).abs() < 1e-6,
+            "r {r}: {added} != {expected}"
+        );
+    }
+}
+
+/// `body` less the half-space past `level` along the unit direction `out`: cut by a block 100
+/// wide standing on that plane.
+fn less_half_space(body: Body, out: Vec3, level: f64) -> Body {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+    let u = out.cross(Vec3::new(0.0, 0.0, 1.0)).unitize().unwrap();
+    let w = out.cross(u);
+    let at = |i: usize| {
+        let (a, b) = [(-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0)][i % 4];
+        let p = out * level + u * a + w * b;
+        [p.x, p.y, p.z]
+    };
+    let square: Vec<Curve> = (0..4)
+        .map(|i| Curve::Line {
+            start: at(i),
+            end: at(i + 1),
+        })
+        .collect();
+    let past = extrude(
+        &square,
+        [out.x, out.y, out.z],
+        50.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    boolean(body, past, BooleanOp::Subtract).unwrap().unwrap()
+}
+
+/// (tangency-labs/solidcraft#35929) Chamfers on the same two edges of the drafted hexagon. A
+/// chamfer of `d` along both faces cuts at the plane square to the wedge's bisector through the
+/// points `d` from the edge on them, so the hub less both is the convex body inside its planes and
+/// the two chamfers', whichever is cut first. That body is the hub cut by the two half-spaces.
+#[test]
+fn chamfers_beside_each_other_at_a_vertex_of_four_edges_build_in_turns() {
+    rig_fixes();
+    const DRAFT: f64 = 2.0;
+    for d in [0.3, 1.27] {
+        let (body, planes) = drafted_hub(DRAFT);
+        let [(crease, [a, b]), _, (corner, [c, e]), _] = hub_edges(&body, DRAFT);
+        let mut expected = drafted_hub(DRAFT).0;
+        for [p, q] in [[a, b], [c, e]] {
+            let ((n, dn), (m, dm)) = (planes[p], planes[q]);
+            let out = (n + m).unitize().unwrap();
+            // V is on every one of the hub's planes there; into each face the wedge falls away
+            // from the bisector by the sine of the normal's angle from it
+            let v = Vec3::new(0.0, HUB_APOTHEM * 2.0 / 3.0_f64.sqrt(), 0.0);
+            assert!((n.dot(v) - dn).abs() < 1e-12 && (m.dot(v) - dm).abs() < 1e-12);
+            let level = out.dot(v) - d * det::sin(det::acos(n.dot(out)));
+            expected = less_half_space(expected, out, level);
+        }
+        blend(
+            &body,
+            Blend::Chamfer,
+            &[crease, corner],
+            &[d],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap_or_else(|e| panic!("d {d}: {e:?}"));
+        assert!(body.check(CheckLevel::All).unwrap().is_valid(), "d {d}");
+        let (actual, expected) = (volume(&body), volume(&expected));
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "d {d}: {actual} != {expected}"
+        );
+    }
 }
 
 /// A plate whose outline bends 4.3 degrees at (30, 15), with a pocket above z = 2.5 whose

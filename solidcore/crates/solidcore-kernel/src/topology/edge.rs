@@ -3316,7 +3316,7 @@ fn set_curve_with_identity(
 }
 
 /// `GetBlendEdgeuse`: the edge use bounding the sector to fillet (an
-/// [`OrientType::Same`] edge use of an interior region for a solid, of the concave
+/// [`OrientType::Same`] edge use of the material for a solid, of the concave
 /// side for a shell); `None` for a lamina edge, an edge between tangent faces (within
 /// half a degree, `CREASE_ANGLE`; upstream 2 degrees, WR-621) or an
 /// inconsistent edge use.
@@ -3434,7 +3434,18 @@ fn blend_edgeuse_unless(
         let infinite = infinite_region(shell_b);
 
         // get edgeuse for interior region
-        if eu1::shell_region(b, shell)? == infinite {
+        // (not upstream, #35929) the material's: a closed hollow's region is not the infinite
+        // one, and which side of the hollow's face the primary edge use is on differs from edge
+        // to edge, so the rounds of two edges at one vertex of it could be taken from two sides
+        let is_void = |region: Option<RegionId>| -> Result<bool> {
+            Ok(match region {
+                Some(r) => b.region(r)?.is_void() != 0,
+                None => false,
+            })
+        };
+        let primary_region = eu1::shell_region(b, shell)?;
+        if primary_region == infinite || (is_void(primary_region)? && !is_void(region_of(eu1_r)?)?)
+        {
             eu0 = eu1::mate(b, eu0_r)?;
         }
         let cur = eu0.ok_or_else(|| null("GetBlendEdgeuse: null edge use"))?;
