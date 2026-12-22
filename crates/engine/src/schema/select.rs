@@ -224,7 +224,7 @@ pub struct EdgeLoopResult {
     pub selected: usize,
     /// The face whose loop was selected.
     pub face: usize,
-    /// The loop's edges, in the order the loop runs, each once.
+    /// The loop's edges, in the order the loop runs from the edge it was selected by, each once.
     pub edges: Vec<usize>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

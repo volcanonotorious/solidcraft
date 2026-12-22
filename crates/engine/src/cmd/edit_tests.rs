@@ -2710,6 +2710,171 @@ fn select_parallel_edges_takes_a_box_edges_four_parallels_and_refuses_a_curved_e
     assert_eq!(history, (s.undo.len(), s.redo.len()));
 }
 
+/// A prism with `sides` flat sides round the z axis, the first side's middle at angle 0.
+fn prism(s: &mut Session, sides: usize) {
+    let turn = std::f64::consts::TAU / sides as f64;
+    let corner = |k: usize| {
+        let (sin, cos) = ((k as f64 - 0.5) * turn).det_sin_cos();
+        json!([10.0 * cos, 10.0 * sin])
+    };
+    run(s, "sketch.create", json!({"plane": "XY", "name": "Outline"}));
+    run(s, "sketch.line", json!({"points": (0..=sides).map(|k| corner(k % sides)).collect::<Vec<_>>()}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "solid.extrude", json!({"sketch": "Outline", "distance": 5, "operation": "new", "body_name": "Knob"}));
+}
+
+/// The side of a [`prism`] each selected face is on, or the corner each selected edge is at (an
+/// upright edge) or the side it bounds (a rim edge), in selection order.
+fn prism_sides(s: &Session, sides: usize, upright: bool) -> Vec<usize> {
+    let turn = std::f64::consts::TAU / sides as f64;
+    s.selection
+        .iter()
+        .map(|x| {
+            let (Sel::Face { point, .. } | Sel::Edge { point, .. }) = x else { panic!("not a face or edge: {x:?}") };
+            let at = point.y.det_atan2(point.x) / turn + if upright { 0.5 } else { 0.0 };
+            (at.round() as i64).rem_euclid(sides as i64) as usize
+        })
+        .collect()
+}
+
+/// #18111: Select Every Nth Item counts faces that run round a body round it, from the one
+/// selected first, whatever order the others were selected in: `step`, `offset`, `reverse` and a
+/// list of `positions`. An open row is counted both ways from the first face.
+#[test]
+fn select_every_nth_counts_round_a_ring_of_faces_from_the_first_one_selected() {
+    const SIDES: usize = 12;
+    let mut s = Session::default();
+    prism(&mut s, SIDES);
+    let reach = 10.0 * (std::f64::consts::PI / SIDES as f64).det_cos();
+    let face = |side: usize| {
+        let (sin, cos) = (side as f64 * std::f64::consts::TAU / SIDES as f64).det_sin_cos();
+        json!({"type": "face", "body": "Knob", "point": [reach * cos, reach * sin, 2.5]})
+    };
+    let faces = |sides: &[usize]| json!({"items": sides.iter().map(|k| face(*k)).collect::<Vec<_>>()});
+    // Side 3 first, and its neighbour 4 before its neighbour 2: the count runs 3, 4, 5…
+    let scrambled = [3, 8, 0, 4, 11, 6, 2, 9, 1, 7, 5, 10];
+    let history = (s.undo.len(), s.redo.len());
+    let mut kept = |params: Value| {
+        run(&mut s, "select.set", faces(&scrambled));
+        let r = run(&mut s, "select.every_nth", params);
+        assert_eq!((r["of"].as_u64(), r["order"].as_str()), (Some(12), Some("ring")), "{r}");
+        let sides = prism_sides(&s, SIDES, false);
+        assert_eq!(r["selected"].as_u64(), Some(sides.len() as u64), "{r}");
+        sides
+    };
+    assert_eq!(kept(json!({})), [3, 5, 7, 9, 11, 1], "every other one from the first");
+    assert_eq!(kept(Value::Null), [3, 5, 7, 9, 11, 1], "no parameters");
+    assert_eq!(kept(json!({"step": 2, "offset": 1})), [4, 6, 8, 10, 0, 2]);
+    assert_eq!(kept(json!({"step": 3})), [3, 6, 9, 0]);
+    assert_eq!(kept(json!({"step": 3, "offset": 1})), [4, 7, 10, 1]);
+    assert_eq!(kept(json!({"step": 3, "offset": 4})), [4, 7, 10, 1], "an offset is within one step");
+    assert_eq!(kept(json!({"step": 3, "offset": 1, "reverse": true})), [2, 11, 8, 5], "the other way round");
+    assert_eq!(kept(json!({"step": 5})), [3, 8, 1], "a step that does not divide the ring starts at the first one");
+    assert_eq!(kept(json!({"step": 1})).len(), 12);
+    assert_eq!(kept(json!({"positions": [1, 2, 4, 4]})), [3, 4, 6]);
+    assert_eq!(kept(json!({"positions": [2, 12], "reverse": true})), [2, 4]);
+
+    // Without side 10 the faces are an open row, 11 0 1 … 9, counted both ways from side 3.
+    let row = [3, 4, 9, 11, 0, 1, 2, 5, 6, 7, 8];
+    run(&mut s, "select.set", faces(&row));
+    let r = run(&mut s, "select.every_nth", json!({"step": 3}));
+    assert_eq!((r["order"].as_str(), r["of"].as_u64()), (Some("row"), Some(11)), "{r}");
+    assert_eq!(prism_sides(&s, SIDES, false), [3, 6, 9, 0]);
+    // The items can be given instead of selected.
+    let mut given = faces(&row);
+    given["positions"] = json!([1, 7, 8]);
+    run(&mut s, "select.every_nth", given);
+    assert_eq!(prism_sides(&s, SIDES, false), [3, 9, 11], "past the row's end come the ones behind the first");
+
+    // The kept faces are what a feature then takes: six of twelve flats moved out by 1 mm.
+    run(&mut s, "select.set", faces(&scrambled));
+    run(&mut s, "select.every_nth", json!({}));
+    let points: Vec<Vec3> = s.selection.iter().filter_map(|x| if let Sel::Face { point, .. } = x { Some(*point) } else { None }).collect();
+    assert_eq!(history, (s.undo.len(), s.redo.len()), "selecting is not an undo step");
+    run(&mut s, "solid.offset_face", json!({"body": "Knob", "faces": points, "distance": 1}));
+    let offset = s.doc.features.last().map(|f| f.id).unwrap();
+    assert!(s.model.result(offset).is_some_and(|r| r.error.is_none()));
+}
+
+/// #18111: a loop of edges is counted along the loop and the upright edges of a prism round it,
+/// from the edge each was selected by; what forms no ring or row is counted as it was selected.
+/// Refusals leave the selection as it was.
+#[test]
+fn select_every_nth_counts_edges_from_the_picked_one_and_other_items_as_selected() {
+    const SIDES: usize = 8;
+    let mut s = Session::default();
+    prism(&mut s, SIDES);
+    let turn = std::f64::consts::TAU / SIDES as f64;
+    let at = |angle: f64, reach: f64, z: f64| {
+        let (sin, cos) = angle.det_sin_cos();
+        json!([reach * cos, reach * sin, z])
+    };
+    // The top rim, grown from the edge of side 5.
+    let rim = at(5.0 * turn, 10.0 * (turn / 2.0).det_cos(), 5.0);
+    run(&mut s, "select.set", json!({"items": [{"type": "edge", "body": "Knob", "point": rim}]}));
+    assert_eq!(run(&mut s, "select.edge_loop", json!({}))["selected"], 8);
+    let r = run(&mut s, "select.every_nth", json!({}));
+    assert_eq!(r["order"], "ring", "{r}");
+    let mut sides = prism_sides(&s, SIDES, false);
+    assert_eq!(sides.first(), Some(&5), "from the edge picked");
+    sides.sort_unstable();
+    assert_eq!(sides, [1, 3, 5, 7]);
+    // The upright edges, grown from the one at corner 6.
+    run(&mut s, "select.set", json!({"items": [{"type": "edge", "body": "Knob", "point": at(5.5 * turn, 10.0, 2.5)}]}));
+    assert_eq!(run(&mut s, "select.parallel_edges", json!({}))["selected"], 8);
+    let r = run(&mut s, "select.every_nth", json!({"step": 4}));
+    assert_eq!(r["order"], "ring", "{r}");
+    assert_eq!(prism_sides(&s, SIDES, true), [6, 2], "from the edge picked, and the one across from it");
+
+    // Bodies have no neighbours: the order they were selected in counts.
+    for (name, x) in [("A", 0), ("B", 20), ("C", 40), ("D", 60), ("E", 80)] {
+        run(&mut s, "solid.box", json!({"corner":[x,30,0],"length":10,"width":10,"height":10,"operation":"new","body_name":name}));
+    }
+    let bodies = |names: &[&str]| json!({"items": names.iter().map(|n| json!({"type": "body", "name": n})).collect::<Vec<_>>()});
+    let names = |s: &Session| -> Vec<String> { s.selection.iter().filter_map(|x| x.body_name().map(str::to_owned)).collect() };
+    run(&mut s, "select.set", bodies(&["C", "A", "E", "B", "D"]));
+    let r = run(&mut s, "select.every_nth", json!({}));
+    assert_eq!(r["order"], "selected", "{r}");
+    assert_eq!(names(&s), ["C", "E", "D"]);
+    run(&mut s, "select.set", bodies(&["C", "A", "E", "B", "D"]));
+    run(&mut s, "select.every_nth", json!({"positions": [2, 5], "reverse": true}));
+    assert_eq!(names(&s), ["D", "A"], "back from the first: C, D, B, E, A");
+    // All six faces of a box touch four others each: no ring.
+    run(&mut s, "select.set", json!({"items": (0..6).map(|i| json!({"type": "face", "body": "A", "index": i})).collect::<Vec<_>>()}));
+    assert_eq!(run(&mut s, "select.every_nth", json!({"step": 3}))["order"], "selected");
+    // An edge picked at two points is one edge.
+    let twice = json!([{"type": "edge", "body": "A", "point": [2, 30, 0]}, {"type": "edge", "body": "A", "point": [8, 30, 0]}]);
+    assert!(s.execute("select.every_nth", &json!({"items": twice})).is_err());
+
+    run(&mut s, "select.set", bodies(&["C", "A", "E"]));
+    let before = s.selection.clone();
+    for params in [
+        json!({"step": 0}),
+        json!({"step": -1}),
+        json!({"step": 1.5}),
+        json!({"step": 9, "offset": 5}),
+        json!({"step": u64::MAX, "offset": u64::MAX - 1}),
+        json!({"positions": []}),
+        json!({"positions": [0]}),
+        json!({"positions": [4]}),
+        json!({"positions": [u64::MAX]}),
+        json!({"positions": [1], "step": 2}),
+        json!({"items": [{"type": "body", "name": "A"}]}),
+        json!({"items": [{"type": "body", "name": "A"}, {"type": "body", "name": "Missing"}]}),
+        json!({"items": [{"type": "face", "body": "Missing", "index": 0, "point": [0, 0, 0]}, {"type": "face", "body": "Missing", "index": 1, "point": [0, 0, 0]}]}),
+        json!({"extra": 1}),
+        json!([]),
+    ] {
+        assert!(s.execute("select.every_nth", &params).is_err(), "{params}");
+        assert_eq!(s.selection, before, "{params}");
+    }
+    // Faces past the body's own are nobody's neighbours, and nothing panics.
+    let stray = |i: u64| json!({"type": "face", "body": "A", "index": i, "point": [0, 0, 0]});
+    run(&mut s, "select.every_nth", json!({"items": [stray(70), stray(80), stray(90)]}));
+    run(&mut s, "select.clear", json!({}));
+    assert!(s.execute("select.every_nth", &json!({})).is_err(), "nothing selected");
+}
+
 /// A body changed by a few hundred features in a row whose names nothing asks for, then
 /// filleted: reordering or moving an earlier feature evaluates them all again, and the fillet
 /// finds its edge by the names of the body before it, which are worked out from the body before

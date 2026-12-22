@@ -1548,6 +1548,10 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
     // Faces, edges or bodies selected: the others of their kind can be selected instead (#18107).
     if has(|s| matches!(s, Sel::Face { .. } | Sel::Edge { .. } | Sel::Body { .. })) {
         v.push(cmd(app, "select.invert", "Invert Selection"));
+        // Two or more to choose from (#18111).
+        if sel.iter().filter(|s| matches!(s, Sel::Face { .. } | Sel::Edge { .. } | Sel::Body { .. })).nth(1).is_some() {
+            v.push(cmd(app, "select.every_nth", "Select Every Nth Item"));
+        }
         v.push(Item::sep());
     }
     if let Some(sketch) = sketch.filter(|_| !solid) {
