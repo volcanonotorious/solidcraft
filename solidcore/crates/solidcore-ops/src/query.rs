@@ -5,7 +5,7 @@
 //! answer is the kernel's ([`solidcore::eval::query`]); nothing here computes.
 
 use solidcore::eval::query as k;
-pub use solidcore::eval::query::AxialExtent;
+pub use solidcore::eval::query::{AxialExtent, EdgeBend};
 use solidcore_convert::{record_vec3, vec3};
 use solidcore_record::brep::{Brep, Loop, Shell};
 use solidcore_record::Vec3;
@@ -307,6 +307,13 @@ impl<'a> Query<'a> {
     #[must_use]
     pub fn sharp_convex_edges(&self, min_angle_rad: f64, accept: f64) -> Vec<(usize, [f64; 2])> {
         self.inner.sharp_convex_edges(min_angle_rad, accept)
+    }
+
+    /// How the faces at edge `e` meet: an outside corner, an inside corner, or smoothly within
+    /// `smooth` radians, and then which way each bends across the edge ([`k::Query::edge_bend`]).
+    #[must_use]
+    pub fn edge_bend(&self, e: usize, smooth: f64, accept: f64) -> Option<EdgeBend> {
+        self.inner.edge_bend(e, smooth, accept)
     }
 
     /// Whether `p` lies within `margin` mm of any edge span in `edges`
