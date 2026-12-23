@@ -4725,6 +4725,52 @@ mod tests {
         }
     }
 
+    /// The parabola `y = c x^2 + e (x - x0)` over `[a, b]`, as a cubic whose parameter runs
+    /// linearly with `x`.
+    fn parabola(c: f64, e: f64, x0: f64, [a, b]: [f64; 2]) -> Curve {
+        let point = |x: f64| Vec3::new(x, c * x * x + e * (x - x0), 0.0);
+        let slope = |x: f64| Vec3::new(b - a, (2.0 * c * x + e) * (b - a), 0.0);
+        Curve::from(HermiteCurve::new(point(a), slope(a), point(b), slope(b), 3))
+    }
+
+    /// Two curves that bend alike and cross at a small angle meet at their crossing. `y = c
+    /// x^2` over `[0, 100]` and `y = c x^2 + e (x - x0)` over `[30, 40]` differ by `e (x -
+    /// x0)`, so they cross at `x0` alone, at a slope of `e`. The Newton solve started only from
+    /// the spans' middles and ends, tens of units apart along the curves, where a step on the
+    /// tangents leaves the spans unless the start is within `e / c` of the crossing (0.05 to
+    /// 0.2 here), and the crossing was lost (issue 36616: a loft along a board's curved edge).
+    #[test]
+    fn near_parallel_curves_that_bend_alike_meet_at_their_crossing() {
+        let k = Kernel::default();
+        let c = 0.01;
+        let long = parabola(c, 0.0, 0.0, [0.0, 100.0]);
+        for e in [5e-4, 1e-3, 2e-3] {
+            for x0 in [31.0, 33.0, 36.0, 38.5] {
+                let short = parabola(c, e, x0, [30.0, 40.0]);
+                for (this, other, scale, start) in [
+                    (&long, &short, [100.0, 10.0], [0.0, 30.0]),
+                    (&short, &long, [10.0, 100.0], [30.0, 0.0]),
+                ] {
+                    let found = this
+                        .global_curve_intersect(&k, &unit(), other, &unit(), 2e-5, &opts())
+                        .unwrap();
+                    let at: Vec<[f64; 2]> = found
+                        .as_slice()
+                        .iter()
+                        .map(|s| [s.start.parameters[0], s.start.parameters[1]])
+                        .collect();
+                    assert_eq!(at.len(), 1, "slope {e:e} at {x0}: {at:?}");
+                    for ((t, scale), start) in at[0].into_iter().zip(scale).zip(start) {
+                        assert!(
+                            (start + scale * t - x0).abs() < 1e-6,
+                            "slope {e:e} at {x0}: {at:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Reused cache slots give the solutions of fresh caches, call after call, also
     /// for a self intersection (one slot).
     #[test]

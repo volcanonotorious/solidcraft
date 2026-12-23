@@ -204,6 +204,20 @@ pub(super) fn drop_strip_crossings<O: ClassObject + SolutionObject + Ord>(
             }
         }
     }
+    remove_intervals(intersections, &dropped)?;
+    Ok(dropped.len())
+}
+
+/// Removes each interval of `dropped` (its pair, curve and place on the curve, in the order
+/// the list holds them) from both faces' classifications.
+///
+/// # Errors
+///
+/// An interval out of range.
+pub(super) fn remove_intervals<O: ClassObject>(
+    intersections: &mut [FacePairIntersection<O>],
+    dropped: &[[usize; 3]],
+) -> Result<()> {
     for &[pi, ci, ll] in dropped.iter().rev() {
         let Some((_, _, _, fi, _)) = intersections.get_mut(pi) else {
             continue;
@@ -215,7 +229,7 @@ pub(super) fn drop_strip_crossings<O: ClassObject + SolutionObject + Ord>(
             c.remove_at(ll)?;
         }
     }
-    Ok(dropped.len())
+    Ok(())
 }
 
 /// Test-only seam ([`crate::kernel::StripProbe`]): makes each run the kernel's probe asks
@@ -1038,7 +1052,7 @@ fn hull_boxes(uv: &Curve, lo: f64, hi: f64, domain: &Extent2d) -> Option<Vec<Ext
 
 /// The box of the hull of the 3D copy `uv` over `[a, b]`, widened by its points' errors;
 /// `None` when the hull cannot be taken or is not finite.
-fn hull_box(uv: &Curve, a: f64, b: f64) -> Option<Extent2d> {
+pub(super) fn hull_box(uv: &Curve, a: f64, b: f64) -> Option<Extent2d> {
     let mut piece = Extent2d::new();
     for (q, err) in uv.piece_hull_points(&Extent1d::from_min_max(a, b))? {
         if !(q.x.is_finite() && q.y.is_finite() && err.is_finite()) {
@@ -1052,7 +1066,7 @@ fn hull_box(uv: &Curve, a: f64, b: f64) -> Option<Extent2d> {
 
 /// Whether `box_uv` lies in the net's natural `domain` within the extraction's snapping (it
 /// snaps a bound to a knot within 1e-8: [`net_cut`] widens past it).
-fn inside_domain(box_uv: &Extent2d, domain: &Extent2d) -> bool {
+pub(super) fn inside_domain(box_uv: &Extent2d, domain: &Extent2d) -> bool {
     let widen = |a: f64| 2.0e-8 * (1.0 + a.abs());
     let (n_lo, n_hi) = (domain.min(), domain.max());
     let (lo, hi) = (box_uv.min(), box_uv.max());
@@ -1470,7 +1484,7 @@ fn single_edgeuse_on(b: &Brep, e: EdgeId, fa: FaceId) -> Result<Option<EdgeuseId
 
 /// The UV trim curve on face `fa` of edge `e`'s single edge use there, as the B-rep holds
 /// it (none is made: a missing trim refuses the strip).
-fn trim_on(b: &Brep, e: EdgeId, fa: FaceId) -> Result<Option<&Curve>> {
+pub(super) fn trim_on(b: &Brep, e: EdgeId, fa: FaceId) -> Result<Option<&Curve>> {
     match single_edgeuse_on(b, e, fa)? {
         // (its own or its mate's: both on the face)
         Some(eu) => Ok(eu1::uv_trim_curve(b, eu)?.0),

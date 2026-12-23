@@ -1,0 +1,1 @@
+blend: a curve that leaves an edge two faces share and comes back to it over a strip within the tolerance makes no sliver beside the edge

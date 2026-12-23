@@ -51,6 +51,27 @@
 //!   its optional vectors into `SolveIt` (`SolveRequest::opt_vectors`) instead of passing
 //!   `NULL` (`&[]`), keeping `SmGlobalSolver::m_cpOptVectors` (`base.opt_vectors`)
 //!   populated throughout the solve.
+//! - **Matched guess points (issue 36616).** Where several intersections of two spans are
+//!   possible, upstream starts Newton's method from five pairs: the two middles and the
+//!   four pairs of ends. The two points of such a pair lie apart along the curves, by up to
+//!   a span's length `d`. Where the curves cross at a small angle `a`, that is too far: a
+//!   Newton step takes each curve for its tangent, which is off by about `c d^2 / 2` on a
+//!   curve of curvature `c`, and two near-parallel tangents turn that into a step of `c d^2
+//!   / (2 a)` along the curves, longer than `d` unless `d < 2 a / c`. Two curves that cross
+//!   at 5e-4 rad with a curvature of 0.02 need a start within 0.05 of the crossing; from
+//!   any other, the steps leave the spans, the solver gives up after its boundary hits, and
+//!   the crossing is lost. So three matched pairs are tried too: the middle and the two
+//!   ends of the shorter span, each with the nearest point of the other span, where the
+//!   tangents there are parallel within the angle tolerance ([`ANG_TOL_DEG`]). Both curves
+//!   then bend alike along the step, the error is that of their difference in curvature
+//!   alone, and the steps follow the gap between the curves to where it closes. A crossing
+//!   the first five pairs find too is one solution (the sorted array drops the copy). A
+//!   matched pair adds no more than such crossings: its solution counts only where the
+//!   curves part by more than the tolerance to both sides of each other
+//!   (`parts_both_ways`). Curves that touch, or run along each other within the tolerance
+//!   and weave across, have a solution there only when the first five pairs find one, as
+//!   upstream: a curve that passes a torus's seam 7e-8 off has no point on the seam, though
+//!   Newton stops at one within the tolerance of it.
 
 //!
 //! The crate-private `global_property_analysis_into` retains solutions when a later
@@ -89,6 +110,41 @@ use crate::nurbs::b_spline_curve::ProjectionType;
 
 const OP_CCI: &str = "curve::curve::p7::CciGlobalSolver::local_solve_branch";
 const OP_GPA: &str = "curve::curve::p7::Curve::global_property_analysis";
+
+/// Whether two curves cross at the parameters `at` (within `tol` along them) and part to both
+/// sides of each other by more than `tol`.
+///
+/// Along the curves, over the length `s`, the second one's place beside the first is `g + a s +
+/// c s^2 / 2`: `g` the gap at `at`, `a` the sine of the angle between the tangents and `c` the
+/// difference of the curvatures, each in the direction the tangents part in. For `c > 0` that
+/// grows past `tol` both ways, and reaches below `-tol` when its least value `g - a^2 / (2 c)`
+/// does; for `c < 0` the signs turn round. `false` for tangents that are parallel or zero.
+fn parts_both_ways(k: &Kernel, curves: [&Curve; 2], at: [f64; 2], tol: f64) -> Result<bool> {
+    let [c1, c2] = curves;
+    let [p1, d1, s1]: [Vec3; 3] = eval_n(k, c1, at[0], 2, true, true)?;
+    let [p2, d2, s2]: [Vec3; 3] = eval_n(k, c2, at[1], 2, true, true)?;
+    let (l1, l2) = (d1.length_squared(), d2.length_squared());
+    if !(l1 > 0.0 && l2 > 0.0) {
+        return Ok(false);
+    }
+    let along = d1 / l1.sqrt();
+    let turned = d2 / l2.sqrt();
+    let turned = if along.dot(turned) < 0.0 {
+        -turned
+    } else {
+        turned
+    };
+    let apart = turned - along * turned.dot(along);
+    let sine = apart.length();
+    if sine.is_nan() || sine <= 0.0 {
+        return Ok(false);
+    }
+    let side = apart / sine;
+    // (the first curve's second derivative along itself drops out, `side` being square to it)
+    let bend = (s2 - turned * s2.dot(turned)).dot(side) / l2 - s1.dot(side) / l1;
+    let gap = (p2 - p1).dot(side);
+    Ok(gap.abs() <= sine * tol && sine * sine > 2.0 * (bend.abs() * tol + bend * gap))
+}
 
 /// Number of comb samples of `GlobalPropertyAnalysis`.
 const COMB_COUNT: usize = 150;
@@ -882,6 +938,8 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
         // If only one segment possible then choose an intelligent guess point.
         let mut guess1: Vec<f64> = Vec::with_capacity(10);
         let mut guess2: Vec<f64> = Vec::with_capacity(10);
+        // the places of the matched pairs in the two (module docs, "Matched guess points")
+        let mut matched = 0..0;
         if only_one_intersection_possible {
             // Just take a midpoint if this fails
             let (t1, t2) = ignored(line_line_closest_point(
@@ -898,6 +956,43 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
                 guess1.push(ivl1.evaluate(a));
                 guess2.push(ivl2.evaluate(b));
             }
+            // Not upstream (issue 36616): and matched pairs, a point of the shorter span and
+            // the point of the other span nearest it (module docs, "Matched guess points")
+            let short1 = line_vec1.length_squared() <= line_vec2.length_squared();
+            let (short, short_ivl, long, long_ivl) = if short1 {
+                (curve1, &ivl1, curve2, &ivl2)
+            } else {
+                (curve2, &ivl2, curve1, &ivl1)
+            };
+            matched.start = guess1.len();
+            for a in [0.5, 0.0, 1.0] {
+                let t_short = short_ivl.evaluate(a);
+                let [point, tangent]: [Vec3; 2] = eval_n(k, short, t_short, 1, true, true)?;
+                let (found, foot) = long.local_point_solve::<O>(
+                    k,
+                    long_ivl,
+                    SolverOperation::Minimize,
+                    point,
+                    &point_opts,
+                    long_ivl.evaluate(0.5),
+                )?;
+                if !found {
+                    continue;
+                }
+                let t_long = foot.start.param(0)?;
+                let [_, other_tangent]: [Vec3; 2] = eval_n(k, long, t_long, 1, true, true)?;
+                if !tangent.is_parallel_to(other_tangent, ANG_TOL_DEG) {
+                    continue;
+                }
+                let (g1, g2) = if short1 {
+                    (t_short, t_long)
+                } else {
+                    (t_long, t_short)
+                };
+                guess1.push(g1);
+                guess2.push(g2);
+            }
+            matched.end = guess1.len();
         }
 
         // exit condition: when either curve is degenerate
@@ -944,7 +1039,11 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
                     && found_end_answer
                     && deviation > tol / 100.0;
 
-                if keep && !nasty_end {
+                // Not upstream (issue 36616): a matched pair adds crossings only
+                let touch = matched.contains(&i)
+                    && !parts_both_ways(k, [curve1, curve2], [my_parameter, other_parameter], tol)?;
+
+                if keep && !nasty_end && !touch {
                     self.add_sorted_solution(&solution, SortKey::ByAllParameters, true)?;
                     added_solution = true;
 
@@ -1463,6 +1562,47 @@ mod tests {
     use crate::curve::curve::p2::CciGlobalSolver;
     use crate::curve::hermite_curve::HermiteCurve;
     use crate::geom::solution_array::ObjectKind;
+
+    /// `y = b x^2 / 2` beside `y = g + a x`, at `x = 0`: they part by more than the tolerance to
+    /// both sides exactly when `a^2 / (2 b) - g` does, and only a crossing within the tolerance
+    /// along the curves counts.
+    #[test]
+    fn curves_part_both_ways_only_where_they_cross_and_leave_the_tolerance() {
+        let k = Kernel::default();
+        let tol = 2e-5;
+        let bent = |b: f64| {
+            let point = |x: f64| Vec3::new(x, 0.5 * b * x * x, 0.0);
+            let slope = |x: f64| Vec3::new(2.0, 2.0 * b * x, 0.0);
+            Curve::from(HermiteCurve::new(
+                point(-1.0),
+                slope(-1.0),
+                point(1.0),
+                slope(1.0),
+                3,
+            ))
+        };
+        let line = |a: f64, g: f64| {
+            let (p, d) = (
+                |x: f64| Vec3::new(x, g + a * x, 0.0),
+                Vec3::new(2.0, 2.0 * a, 0.0),
+            );
+            Curve::from(HermiteCurve::new(p(-1.0), d, p(1.0), d, 3))
+        };
+        let parts = |a: f64, b: f64, g: f64| {
+            let (c1, c2) = (bent(b), line(a, g));
+            let middle = [&c1, &c2].map(|c| c.natural_interval().evaluate(0.5));
+            parts_both_ways(&k, [&c1, &c2], middle, tol).unwrap()
+        };
+        // a^2 / (2 b): 1.25e-4 and 1.25e-5, either side of the tolerance
+        assert!(parts(5e-3, 0.1, 0.0));
+        assert!(!parts(5e-3, 1.0, 0.0));
+        // two straight lines part however small the angle, unless there is none
+        assert!(parts(5e-4, 0.0, 0.0));
+        assert!(!parts(0.0, 0.0, 0.0));
+        // a touch, and a point short of the crossing
+        assert!(!parts(0.0, 0.1, 7e-8));
+        assert!(!parts(5e-3, 0.1, 1e-5));
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     struct Obj(i64);
