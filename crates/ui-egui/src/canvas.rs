@@ -2814,7 +2814,7 @@ fn drag_base_dot(
 
 /// An extrude direction turned the other way: One Side and Two Sides swap with their reversed
 /// forms; Symmetric has none.
-fn reversed_direction(direction: usize) -> Option<usize> {
+pub(crate) fn reversed_direction(direction: usize) -> Option<usize> {
     match direction {
         0 => Some(1),
         1 => Some(0),

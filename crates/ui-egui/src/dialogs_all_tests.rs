@@ -5329,6 +5329,188 @@ fn extrude_dialog_keyboard_reverses_and_applies() {
     assert!((bounds.min.z + 30.0).abs() < 1e-7 && bounds.max.z.abs() < 1e-7, "{bounds:?}");
 }
 
+/// Issue 18121: Tab goes round the dialog's fields and never out to the ribbon, from the box in the
+/// view (the same value's field stands in its place) as from the window, and Shift+Tab back.
+#[test]
+fn tab_goes_round_the_extrude_dialog_and_stays_in_it() {
+    for in_view in [false, true] {
+        let mut h = extrude_dialog_with_typed_distance();
+        if in_view {
+            assert_eq!(h.call("ui.prefs", json!({"value_boxes_in_view": true}))["ok"], true);
+            h.frames(2);
+            h.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("sc_canvas_value")));
+            h.frames(2);
+        }
+        h.step(&json!({"key": "Tab"})).unwrap();
+        assert!(extrude_control_focused(&h, "dialog:Operation"), "in_view={in_view}: the row after Distance");
+        h.step(&json!({"key": "Tab", "shift": true})).unwrap();
+        assert!(extrude_control_focused(&h, "dialog:Distance"), "in_view={in_view}: and back");
+        for shift in [false, true] {
+            let mut stops = 0;
+            loop {
+                h.step(&json!({"key": "Tab", "shift": shift})).unwrap();
+                stops += 1;
+                let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).expect("a field has the keyboard");
+                let dialog = h.app.viewport.dialog_rect.unwrap();
+                assert!(dialog.contains(focused.interact_rect.center()), "stop {stops} is in the dialog: {:?}", focused.interact_rect);
+                if extrude_control_focused(&h, "dialog:Distance") {
+                    break;
+                }
+                assert!(stops < 40, "Tab comes round to Distance");
+            }
+            assert!(stops > 8, "every control is a stop, not {stops}");
+        }
+        assert_eq!(extrude_value(&h), ("30 mm".to_owned(), 0), "Tab changes no value");
+    }
+}
+
+/// In a window too short for every row, the dialog scrolls to the row Tab reaches.
+#[test]
+fn tab_scrolls_the_dialog_to_the_row_it_reaches() {
+    let mut h = extrude_dialog_with_typed_distance();
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
+    h.frames(8);
+    let shown = |h: &Harness| {
+        let at = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).expect("a field has the keyboard").rect;
+        scenario::rect_of("dialog:body:viewport").unwrap().expand(1.0).contains_rect(at)
+    };
+    tab_to_extrude_control(&mut h, "dialog:Reverse Direction", false);
+    h.frames(30);
+    assert!(extrude_control_focused(&h, "dialog:Reverse Direction") && shown(&h), "a row below the edge comes into view");
+    tab_to_extrude_control(&mut h, "dialog:Name", true);
+    h.frames(30);
+    assert!(extrude_control_focused(&h, "dialog:Name") && shown(&h), "and one above it");
+}
+
+/// With nothing holding the keyboard, Shift+Tab starts at the dialog's last control.
+#[test]
+fn shift_tab_with_nothing_focused_starts_in_the_dialog() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.dialog = Dialog::for_command(&h.app, "solid.shell");
+    h.frames(4);
+    if let Some(id) = h.ctx.memory(|m| m.focused()) {
+        h.ctx.memory_mut(|m| m.surrender_focus(id));
+        h.frames(1);
+    }
+    h.step(&json!({"key": "Tab", "shift": true})).unwrap();
+    let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).expect("a control has the keyboard");
+    assert!(h.app.viewport.dialog_rect.unwrap().contains(focused.interact_rect.center()));
+}
+
+/// The keys as a keyboard sends them: a space is typed with its press unless Ctrl is held.
+fn press_space(h: &mut Harness, shift: bool, ctrl: bool) {
+    let modifiers = egui::Modifiers { shift, ctrl, command: ctrl, ..Default::default() };
+    h.app.synthetic.push(egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed: true, repeat: false, modifiers });
+    if !ctrl {
+        h.app.synthetic.push(egui::Event::Text(" ".into()));
+    }
+    h.app.synthetic.push(egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed: false, repeat: false, modifiers });
+    h.frames(3);
+}
+
+fn extrude_value(h: &Harness) -> (String, usize) {
+    match &h.app.dialog.as_ref().unwrap().kind {
+        Kind::Extrude { distance, direction, .. } => (distance.clone(), *direction),
+        kind => panic!("not Extrude: {kind:?}"),
+    }
+}
+
+/// Issue 18121: the side is chosen without leaving the value being typed, in the window's field and in
+/// the box in the view alike.
+#[test]
+fn extrude_keys_work_from_the_value_field() {
+    for in_view in [false, true] {
+        let mut h = extrude_dialog_with_typed_distance();
+        if in_view {
+            assert_eq!(h.call("ui.prefs", json!({"value_boxes_in_view": true}))["ok"], true);
+            h.frames(2);
+            h.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("sc_canvas_value")));
+            h.frames(2);
+            h.step(&json!({"key": "End"})).unwrap();
+        }
+        let typed = |direction| ("30 mm".to_owned(), direction);
+        press_space(&mut h, true, true);
+        assert_eq!(extrude_value(&h), typed(1), "Ctrl+Shift+Space reverses, in_view={in_view}");
+        press_space(&mut h, true, false);
+        assert_eq!(extrude_value(&h), typed(2), "Shift+Space makes it symmetric");
+        press_space(&mut h, true, true);
+        assert_eq!(extrude_value(&h), typed(2), "Symmetric has no direction to reverse");
+        press_space(&mut h, true, false);
+        assert_eq!(extrude_value(&h), typed(1), "and again goes back to the direction before");
+        press_space(&mut h, true, true);
+        press_space(&mut h, true, false);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "in_view={in_view}: Enter from the value applies Extrude");
+        let bounds = solidcraft_engine::view::bounds(&h.app.session).unwrap();
+        assert!((bounds.min.z + 15.0).abs() < 1e-7 && (bounds.max.z - 15.0).abs() < 1e-7, "{bounds:?}");
+    }
+}
+
+/// Space alone is part of a value being typed; with the whole value selected it turns Symmetric.
+#[test]
+fn space_alone_types_into_a_value_unless_all_of_it_is_selected() {
+    let mut h = extrude_dialog_with_typed_distance();
+    press_space(&mut h, false, false);
+    assert_eq!(extrude_value(&h), ("30 mm ".to_owned(), 0), "typed at the end");
+    h.step(&json!({"key": "A", "cmd": true})).unwrap();
+    press_space(&mut h, false, false);
+    assert_eq!(extrude_value(&h), ("30 mm ".to_owned(), 2), "the selected value stays");
+    h.step(&json!({"text": "25"})).unwrap();
+    assert_eq!(extrude_value(&h), ("25".to_owned(), 2), "and typing still replaces it");
+    // A name is text: its spaces are its own.
+    crate::test_support::click(&mut h, "dialog:Name");
+    h.step(&json!({"text": "Left"})).unwrap();
+    press_space(&mut h, true, false);
+    assert_eq!(extrude_value(&h).1, 2);
+    assert!(h.app.dialog.as_ref().unwrap().extra["name"].as_str().unwrap().ends_with("Left "));
+}
+
+/// Turning Symmetric on and off again from the keyboard keeps Two Sides' second value and object.
+#[test]
+fn symmetric_key_goes_back_to_two_sides_with_its_second_side() {
+    let mut h = extrude_dialog_with_typed_distance();
+    {
+        let d = h.app.dialog.as_mut().unwrap();
+        let Kind::Extrude { direction, distance2, .. } = &mut d.kind else { panic!("not Extrude") };
+        (*direction, *distance2) = (crate::dialogs::TWO_SIDES, "7 mm".into());
+        d.mode_drafts.object(&mut d.inputs, &mut d.active, TO_OBJECT2, true);
+        d.active = 0;
+    }
+    h.frames(2);
+    press_space(&mut h, true, false);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(!object_on(&d.inputs, TO_OBJECT2) && extrude_value(&h).1 == 2);
+    press_space(&mut h, true, false);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(object_on(&d.inputs, TO_OBJECT2), "the second side's object is back");
+    assert!(matches!(&d.kind, Kind::Extrude { direction, distance2, .. } if *direction == crate::dialogs::TWO_SIDES && distance2 == "7 mm"));
+}
+
+/// The other dialogs with a Symmetric choice take the same key.
+#[test]
+fn symmetric_key_works_in_revolve_and_the_surface_dialogs() {
+    use crate::dialogs_surface::Surf;
+    let symmetric = |d: &Dialog| match &d.kind {
+        Kind::Revolve { .. } => d.extra.get("direction") == Some(&json!("symmetric")),
+        Kind::Surface(Surf::Extrude { direction, .. }) => *direction == 1,
+        Kind::Surface(Surf::Revolve { symmetric, .. } | Surf::Thicken { symmetric, .. }) => *symmetric,
+        kind => panic!("{kind:?}"),
+    };
+    for command in ["solid.revolve", "surface.extrude", "surface.revolve", "surface.thicken"] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.dialog = Dialog::for_command(&h.app, command);
+        h.frames(4);
+        assert!(!symmetric(h.app.dialog.as_ref().unwrap()), "{command}");
+        press_space(&mut h, true, false);
+        assert!(symmetric(h.app.dialog.as_ref().unwrap()), "{command}: on");
+        press_space(&mut h, true, false);
+        assert!(!symmetric(h.app.dialog.as_ref().unwrap()), "{command}: off");
+    }
+}
+
 #[test]
 fn viewport_profile_click_returns_extrude_value_focus() {
     let mut h = extrude_focus_fixture();
