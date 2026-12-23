@@ -102,6 +102,7 @@ use crate::surface::surface::p2::{drop_vectors, TsectCurveType, B_SPLINE_SURFACE
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::surface::surface_cache::PatchBoundaryBoundingPlanes;
 
+use super::near_branch::{changed_curves, gap_between_branches};
 use super::p1::{flush_crv, IntersectionPointType, SrfIndex, SurfaceIntersector, TsectPnt};
 use super::p4::IntersectorVirtuals;
 use super::sphere_span;
@@ -728,6 +729,13 @@ impl SurfaceIntersector<'_> {
                     } else {
                         compute_singularity_point_base(uv_values, point, previous)?;
                     }
+                    // Not upstream (issue 37154): a step onto the point between two curves that
+                    // pass each other is on neither, and a shorter step is taken
+                    if previous.is_some()
+                        && gap_between_branches(point, self.this_approx_tol_3d).is_some()
+                    {
+                        point.point_type = IntersectionPointType::TangentPoint;
+                    }
                     if point.point_type == IntersectionPointType::TangentPoint
                         || point.point_type == IntersectionPointType::Coincidence
                     {
@@ -821,8 +829,22 @@ impl SurfaceIntersector<'_> {
                     // the values of the parallel point (no previous point: no
                     // further recursion)
                     let uvs_found = [Point2::new(a, b), Point2::new(c, d)];
+                    let stepped = point.clone();
                     point.point_type = IntersectionPointType::Unknown;
                     self.compute_point_values(k, uvs_found, point, None, None)?;
+
+                    // Not upstream (issue 37154): two curves that pass each other there do not
+                    // cross, and the trace stays on its own (module docs of `near_branch`): a
+                    // step that changed curves is refused, and a shorter one is taken
+                    if let Some(across) = gap_between_branches(point, self.this_approx_tol_3d) {
+                        let changed =
+                            step_size.is_some() && changed_curves(prev, &stepped, point, across);
+                        *point = stepped;
+                        if changed {
+                            point.point_type = IntersectionPointType::TangentPoint;
+                        }
+                        return Ok(());
+                    }
 
                     // opposite tangents: invert and recompute the UV tangents
                     if prev.crv_deriv().dot(point.crv_deriv()) < 0.0 {

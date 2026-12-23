@@ -128,6 +128,7 @@ use crate::geom::solution_array::{Solution, SolutionArray, SolutionObject, Solut
 use crate::geom::tree::{AuxDataType, NodeId, TreeNode};
 use crate::geom::vector2d::Point2;
 use crate::geom::vector3d::{sqrt, Point3, Vec3};
+use crate::intersect::surface_intersector::near_branch::seed_on_found_curve;
 use crate::intersect::surface_intersector::p1::{
     surface_evaluate_normal, surface_local_surface_intersect, IntersectionPointType, SrfIndex,
     SurfaceIntersector, TsectId, TsectPnt,
@@ -774,7 +775,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             let surf_pnt = bss1.evaluate_point(k, uv)?;
 
             // Cases where surface normals are very close (traced on probation, above)
-            {
+            let angle = {
                 let norm1 = surface_evaluate_normal(k, bss1, uv)?;
                 let norm2 = surface_evaluate_normal(k, bss2, uv2)?;
                 let mut angle_rad = norm1.angle_between(norm2)?;
@@ -793,7 +794,8 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 if low_angle_start && angle_rad < min_loop_angle_rad {
                     continue;
                 }
-            }
+                angle_rad
+            };
 
             // skip start points that are already on xsect curves
             if self.base.is_point_on_curve_cached(
@@ -803,6 +805,11 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 None,
                 &mut drop_caches,
             )? {
+                continue;
+            }
+            // Not upstream (issue 37154): the same where the curve lies farther beside it
+            let seed = (surf_pnt, [uv, uv2]);
+            if seed_on_found_curve(&self.base, k, seed, angle, &out.curves_3d, &mut drop_caches)? {
                 continue;
             }
             if low_angle_start
