@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
-use crate::ui_kit;
+use crate::ui_kit::{self, BackingTooltipExt as _};
 use crate::viewport::Proj;
 use solidcraft_engine::cmd::{PreparedTrace, TracePlacement};
 use solidcraft_engine::doc::ids::ObjectId;
@@ -965,20 +965,19 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
                 if ui_kit::checkbox_row(ui, "canvas_follow_frame", tr!("browser.canvas_follow_frame"), false) {
                     follow = Some(true);
                 }
-                use crate::tool_form::{Control, Field};
                 let text = plane_text(app, &c);
-                let row = Control::Pick {
-                    label: "Plane",
-                    text: &text,
-                    active: taking_plane,
-                    filled: true,
-                    tip: tr!("browser.canvas_plane_tip"),
-                    clear_tip: "",
-                    handles: ["dialog:Plane", ""],
-                    pick: &mut plane_clicked,
-                    clear: &mut false,
-                };
-                crate::dialogs::tool_body::desktop_fields(ui, |host| crate::dialogs::tool_body::render(host, [Field::control("plane", row)]));
+                plane_clicked = ui_kit::row(ui, solidcraft_ui_text::tr_label("Plane"), |ui| {
+                    let field = ui_kit::selection_field(ui, &text, ui_kit::Selection { active: taking_plane, filled: true });
+                    // A screen reader hears the plane too, not only the row's label.
+                    field.widget_info(|| {
+                        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), solidcraft_ui_text::tr_label("Plane"));
+                        info.current_text_value = Some(text.clone());
+                        info
+                    });
+                    let field = field.backing_on_hover_text(tr!("browser.canvas_plane_tip"));
+                    crate::scenario::publish_handle("dialog:Plane", field.rect.center());
+                    field.clicked()
+                });
                 let (mut x, mut y, mut w, mut h, mut ang, mut op, mut flip) =
                     (c.center.x, c.center.y, c.width, c.height(), c.angle.to_degrees(), c.opacity, c.flip);
                 let mut changed = false;
