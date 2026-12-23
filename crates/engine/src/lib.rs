@@ -131,6 +131,7 @@ pub use cmd::sketch_join_target;
 pub use cmd::sketch_selection;
 pub use cmd::standard_view;
 pub use cmd::use_import_cache_dir;
+pub use cmd::version_copy;
 pub use cmd::{use_step_import_store, wait_for_kept_designs};
 pub use edit_start::EditStart;
 pub use edit_start::RefreshedSketchModel;
@@ -1063,6 +1064,10 @@ pub struct Snapshot {
     /// ([`solidcraft_doc::bom::renumbered_views`]). Item numbers are the design's, not the
     /// drawing's, so undo and redo put these views back with the drawing (#3874).
     pub numbers: Vec<(u64, solidcraft_doc::bom::View)>,
+    /// The step put another state of the whole design in its place, its drawings included
+    /// (`version.restore`): undo and redo put the drawings back with the model, and no drawing's
+    /// own steps reach past it.
+    pub whole: bool,
     /// The Section Analysis before a step that changed it (none: the step left it alone).
     pub section: Option<SectionState>,
     /// The model's evaluation at this step, for the newest steps only
@@ -1094,6 +1099,7 @@ impl Snapshot {
             visibility: s.visibility.clone(),
             part: None,
             numbers: Vec::new(),
+            whole: false,
             section: None,
             evaluated: None,
         }
@@ -1118,6 +1124,7 @@ impl Snapshot {
             visibility: Default::default(),
             part: None,
             numbers: Vec::new(),
+            whole: false,
             section: None,
             evaluated: None,
         }
@@ -1143,6 +1150,7 @@ impl Snapshot {
             visibility: self.visibility.clone(),
             part: self.part,
             numbers: self.numbers.clone(),
+            whole: self.whole,
             section: self.section.clone(),
             evaluated: None,
         }
@@ -5299,6 +5307,7 @@ impl Session {
                 || self.doc.differs_only_in_user_parameter_groups(&before.doc)
                 || self.doc.differs_only_in_drawings(&before.doc)
                 || self.doc.differs_only_in_sketch_colors(&before.doc)
+                || self.doc.differs_only_in_versions(&before.doc)
                 || self.cable_routes_only_change(&before.doc))
     }
 
@@ -6116,7 +6125,7 @@ impl Session {
         let raised = if outermost
             && live.is_none()
             && spec.undoable
-            && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint")
+            && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint" | "version.restore")
             && self.doc.next_id < self.issued_ids
         {
             self.doc_mut().next_id = self.issued_ids;
@@ -6339,7 +6348,10 @@ impl Session {
                             self.sketch_finish_pending = true;
                             self.revision += 1;
                         }
-                        None => self.refresh_from(&previous_doc, matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint")),
+                        None => self.refresh_from(
+                            &previous_doc,
+                            matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint" | "version.restore"),
+                        ),
                     }
                     // Now that `self.model` holds its new states, drop any kept step evaluation
                     // whose unshared footprint exceeds the byte budget (#29271).
@@ -6362,7 +6374,7 @@ impl Session {
                     if pin {
                         if !display_only
                             && self.replacements == replacements
-                            && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint")
+                            && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint" | "version.restore")
                             && before_state.is_some_and(|prev| !Arc::ptr_eq(&prev, &self.model.state()))
                         {
                             self.inherit_new_copy_appearances(&previous_copies);
@@ -6695,7 +6707,8 @@ impl Session {
             restored
         });
         self.doc_generation = self.doc_generation.wrapping_add(1);
-        self.doc = c.doc;
+        // Named versions kept since stay, as over an undo, while it is the same design.
+        self.doc = if self.document_id == c.document_id { solidcraft_doc::design_versions::with_versions_of(&self.doc, c.doc) } else { c.doc };
         self.document_id = c.document_id;
         self.design_revision = solidcraft_doc::ids::new_design_revision();
         // A row put on the design after the checkpoint is gone with it.
@@ -8902,6 +8915,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         plugin_data,
         plugin_data_omissions,
         markup_images,
+        design_versions,
         linked_bodies_left_out,
         container_generator,
         kernel,
@@ -8911,6 +8925,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
     *plugin_data == b.plugin_data
         && *plugin_data_omissions == b.plugin_data_omissions
         && *markup_images == b.markup_images
+        && *design_versions == b.design_versions
         && *linked_bodies_left_out == b.linked_bodies_left_out
         && *container_generator == b.container_generator
         && *kernel == b.kernel

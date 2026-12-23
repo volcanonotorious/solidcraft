@@ -8004,6 +8004,15 @@ pub struct Document {
     /// that copies the design does not copy the pictures.
     #[serde(default, skip_serializing, deserialize_with = "crate::markup_image::deserialize")]
     pub markup_images: std::collections::BTreeMap<String, crate::blob::Blob>,
+    /// Named versions of the design, oldest first (#7733, [`crate::design_versions`]). A container
+    /// keeps their content beside the design, as parts of its own; a plain JSON design can't hold
+    /// it ([`Document::binary_data`]). Shared, so an edit that copies the design copies no version.
+    #[serde(default, skip_serializing_if = "no_versions")]
+    pub design_versions: std::sync::Arc<Vec<crate::design_versions::DesignVersion>>,
+}
+
+fn no_versions(versions: &std::sync::Arc<Vec<crate::design_versions::DesignVersion>>) -> bool {
+    versions.is_empty()
 }
 
 /// A part of a design that a change can be limited to: [`Document::same_apart_from`] leaves it out.
@@ -8017,6 +8026,8 @@ pub enum DesignPart {
     Browser,
     /// [`Document::drawings`].
     Drawings,
+    /// [`Document::design_versions`].
+    Versions,
 }
 
 /// Every field, by [`Document::same_apart_from`] with nothing left out.
@@ -8572,6 +8583,7 @@ impl Document {
             plugin_data: Default::default(),
             plugin_data_omissions: serde_json::Value::Null,
             markup_images: Default::default(),
+            design_versions: Default::default(),
         }
     }
 
@@ -9056,6 +9068,7 @@ impl Document {
             plugin_data,
             plugin_data_omissions,
             markup_images,
+            design_versions,
         } = self;
         let leave = |part: DesignPart| apart.contains(&part);
         // A model edit keeps every drawing's and the render settings' `Arc`: the same pointer is the
@@ -9063,6 +9076,9 @@ impl Document {
         let same_drawings =
             || drawings.len() == other.drawings.len() && drawings.iter().zip(&other.drawings).all(|(a, b)| std::sync::Arc::ptr_eq(a, b) || a == b);
         (leave(DesignPart::Drawings) || same_drawings())
+            && (leave(DesignPart::Versions)
+                || std::sync::Arc::ptr_eq(design_versions, &other.design_versions)
+                || *design_versions == other.design_versions)
             && (leave(DesignPart::Render) || std::sync::Arc::ptr_eq(render, &other.render) || *render == other.render)
             && (leave(DesignPart::Appearances) || *appearances == other.appearances)
             && (leave(DesignPart::Browser)
@@ -9864,6 +9880,9 @@ impl Document {
         }
         if !self.markup_images.is_empty() {
             kinds.push("review pictures");
+        }
+        if !self.design_versions.is_empty() {
+            kinds.push("named versions");
         }
         kinds
     }

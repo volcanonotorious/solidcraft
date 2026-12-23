@@ -848,6 +848,11 @@ ui.assistant                      the view: camera, layout, display
 ui.dialog_ok                      the view: runs OK of the open feature dialog; tested in crates/engine/src/cmd/edit_tests.rs and crates/ui-egui/src/dialogs.rs
 ui.palette                        the view: the command search; tested in crates/ui-egui/src/keymap.rs
 ui.toggle_visibility              the view: hides what the app has selected; tested in crates/ui-egui/src/keymap.rs
+version.delete                    drops a kept state of the design, no geometry: crates/engine/tests/unit/cmd/version_tests.rs
+version.list                      reads the kept states of the design, no geometry: crates/engine/tests/unit/cmd/version_tests.rs
+version.rename                    names a kept state of the design, no geometry: crates/engine/tests/unit/cmd/version_tests.rs
+version.restore                   an earlier state of the design restored, no new geometry: crates/engine/tests/unit/cmd/version_tests.rs
+version.save                      keeps the design as it is, no geometry: crates/engine/tests/unit/cmd/version_tests.rs
 view.ambient_occlusion            the view: camera, layout, display
 view.angle_readout                the view: camera, layout, display
 view.apply                        the view: camera, layout, display

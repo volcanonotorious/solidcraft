@@ -157,6 +157,10 @@ pub enum Target {
     NamedSelection {
         name: String,
     },
+    /// One of the design's named versions, in the Browser's Versions folder (#7733).
+    DesignVersion {
+        name: String,
+    },
     /// The browser's Exploded Views folder, and one exploded view in it, by id (#26898).
     ExplodedViews,
     ExplodedView {
@@ -966,6 +970,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
             .collect(),
         Target::NamedView { name } => crate::browser::view_items(app, name),
         Target::NamedSelection { name } => crate::browser::named_selection_items(app, name),
+        Target::DesignVersion { name } => crate::design_versions::items(app, name),
         Target::ExplodedViews => crate::browser::exploded_views_items(app),
         Target::ExplodedView { id } => crate::browser::exploded_view_items(app, *id),
         Target::InsertDesign => insert_design_items(app),
@@ -4094,6 +4099,7 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
             doc.named_views.iter().any(|v| v.name == *name) || crate::browser::STANDARD_VIEWS.iter().any(|(label, _)| label == name)
         }
         Target::NamedSelection { name } => doc.named_selections.iter().any(|x| x.name == *name),
+        Target::DesignVersion { name } => doc.design_versions.iter().any(|v| v.name == *name),
         Target::ExplodedViews => crate::browser::has_exploded_views_folder(app),
         Target::ExplodedView { id } => doc.assembly.exploded.iter().any(|v| v.id == *id),
         Target::Canvas { id } => doc.canvases.iter().any(|c| c.id == *id),

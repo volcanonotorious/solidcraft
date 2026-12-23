@@ -753,6 +753,33 @@ Files a plugin keeps in the design (`storage@0.1`, see the plugins guide) work d
 As and Package with history keep the assembly's own, Package without history leaves them out and
 says so in its reply, and a linked design's files stay in that design's file.
 
+## Named versions
+
+A named version keeps the whole design as it is now, under a name, inside the design's own file. Keep
+one before a big change, or when a design goes out to be made, and go back to it later.
+
+- **Keep one:** **Manage → Save Version**. Give it a name and, if you like, a note. Save the design
+  afterwards, as for any other change: the versions are written with it.
+- **See them:** the **Versions** folder in the Browser lists them, newest first. It appears with the
+  first version. Point at one to see when it was made and its note.
+- **Look at one:** right-click it and choose **Open in New Tab**. The copy that opens has no file of
+  its own, so nothing you do there changes the design. Copy what you need from it, or save it as a
+  design of its own.
+- **Go back to one:** right-click it and choose **Restore**. The timeline, components, parameters
+  and drawings become those of the version. The design as it was is kept first, as a version named
+  *Before restoring …*, and **Undo** takes the restore back too.
+- **Rename or delete one** from the same menu (**Edit Name and Note…**, **Delete**). A deleted
+  version can't be brought back, so SolidCraft asks first. Undo and redo never add or remove a
+  version.
+
+What a version shares with the design or with another version, such as an imported STEP file or a
+canvas picture, is in the file once. Review pictures belong to the review and not to a version, so a
+restore leaves them as they are. A plain `.json` design can't hold versions; save as `.sc` to keep
+them. Earlier releases of SolidCraft open a design with versions and say that it holds something
+they don't know.
+
+Commands: `version.save`, `version.restore`, `version.rename`, `version.delete` and `version.list`.
+
 ## Designs in shared or synced folders
 
 A design kept on a network share or in a synced folder (Dropbox, OneDrive, Syncthing, Google

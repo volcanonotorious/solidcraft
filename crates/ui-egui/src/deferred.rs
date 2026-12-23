@@ -380,7 +380,7 @@ impl SolveApp {
         if id == "timeline.play" {
             return self.run(id, params);
         }
-        if matches!(id, "edit.undo" | "edit.redo" | "timeline.roll_to") {
+        if matches!(id, "edit.undo" | "edit.redo" | "timeline.roll_to" | "version.restore") {
             self.close_editor_for_history()?;
         }
         // A manual history action takes over from playback. Playback takes its state out
@@ -546,6 +546,7 @@ impl SolveApp {
     fn heavy_finished(&mut self, serial: u64, result: &Result<Value, String>) {
         crate::dim_view::heavy_finished(self, serial, result);
         self.finish_plane_change(serial, result);
+        crate::design_versions::heavy_finished(self, serial, result);
     }
 
     /// Each frame: a command whose evaluation is in runs, then the next one waiting starts.

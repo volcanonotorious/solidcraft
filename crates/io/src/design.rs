@@ -14,6 +14,7 @@ mod native_cache;
 mod provenance;
 mod text;
 mod thumbnail;
+mod versions;
 pub use drawing::{FileKind, file_kind, read_drawing, read_drawing_file, write_drawing_container};
 pub use import_cache::ImportCache;
 pub use native_cache::{CacheStanding, read_design_geometry, take_last_cache_partial, take_last_cache_refusal};
@@ -23,6 +24,8 @@ pub use provenance::{
 };
 pub use text::{design_text, large_file_text};
 pub use thumbnail::{THUMBNAIL_SIZE, read_design_thumbnail, read_design_thumbnail_file};
+pub(crate) use versions::without_content as versions_without_content;
+pub use versions::{freeze_design, thaw_design};
 
 use serde_json::{Map, Value, json};
 use solidcraft_doc::{Document, FeatureKind, MeshData};
@@ -632,6 +635,7 @@ fn write_container(
     for (name, data) in &doc.markup_images {
         writer.part(&format!("{}{name}", solidcraft_doc::markup_image::PREFIX), data, false)?;
     }
+    versions::write(&mut writer, reuse.as_mut(), doc)?;
     // The signature binds every authoritative part written above (never the optional caches), and
     // is written before them so their budget sees its bytes.
     match contents {
@@ -2200,6 +2204,7 @@ fn read_document_within<R: Read + Seek>(reader: &mut PackageReader<R>, record_bo
         read_known_document(reader, &bytes, text, record_bodies, &check_empty_mesh)?
     };
     doc.container_generator = generator;
+    versions::hydrate(&mut doc, reader);
     let (drawings, kept) = drawing::read(reader)?;
     doc.drawings = drawings;
     // A drawing a newer build saved that this build can't read is kept as it came: the rest of the

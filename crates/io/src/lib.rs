@@ -58,6 +58,7 @@ pub use design::design_stamp_facts;
 pub use design::design_stamp_facts_file;
 pub use design::design_text;
 pub use design::file_kind;
+pub use design::freeze_design;
 pub use design::has_design_provenance;
 pub use design::has_form_recovery_draft;
 pub use design::inspect_design_links_and_content_sha256;
@@ -91,6 +92,7 @@ pub use design::read_recovery_container;
 pub use design::saved_model_level;
 pub use design::take_last_cache_partial;
 pub use design::take_last_cache_refusal;
+pub use design::thaw_design;
 pub use design::with_saved_model_level;
 pub use design::write_design_container;
 pub use design::write_design_container_as_is;
@@ -3270,11 +3272,13 @@ pub fn read_design(bytes: &[u8]) -> Result<Document> {
     }
     let s = std::str::from_utf8(bytes).map_err(|_| IoError::NotADesign("design file is not UTF-8 JSON".into()))?;
     // Only a file that isn't a design pays for asking whether it is a drawing.
-    Document::from_json(s).map_err(|e| match file_kind(bytes) {
+    let mut doc = Document::from_json(s).map_err(|e| match file_kind(bytes) {
         Ok(FileKind::Drawing) => IoError::Invalid(crate::design::DRAWING_NOT_A_DESIGN.into()),
         _ if !starts_as_json_object(s) => IoError::NotADesign(e.to_string()),
         _ => e.into(),
-    })
+    })?;
+    design::versions_without_content(&mut doc);
+    Ok(doc)
 }
 
 /// Whether text begins as a JSON object does: a brace, then a key, the closing brace or the end.

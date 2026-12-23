@@ -1855,7 +1855,7 @@ pub(crate) fn folds_from_prefs(v: &Value) -> (BTreeSet<String>, BTreeSet<String>
 #[derive(Default)]
 pub(crate) struct Actions {
     pub(crate) session: Option<u64>,
-    menu: Option<(Pos2, Target)>,
+    pub(crate) menu: Option<(Pos2, Target)>,
     pub(crate) hover_bodies: Vec<String>,
     pub(crate) hovered: bool,
     /// The plane whose row is under the pointer, lit in the view (#6975).
@@ -2785,6 +2785,7 @@ fn component_rows_inner(
             doc_settings(app, rows, d);
             named_view_rows(app, rows, d, acts);
             named_selection_rows(app, rows, d, acts);
+            crate::design_versions::rows(app, rows, d, acts);
             exploded_view_rows(app, rows, d, acts);
             set_tab_color(rows, prev);
             origin_rows(app, rows, d, acts);

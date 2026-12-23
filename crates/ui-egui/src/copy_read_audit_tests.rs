@@ -106,6 +106,7 @@ const ON_THE_WINDOW: &[(&str, &str)] = &[
     ("tab.layout.list", "lists the window's layouts"),
     ("tab.view.list", "lists the window's views"),
     ("tab.window.list", "lists the window's windows"),
+    ("version.list", "lists records"),
     ("view.list", "lists records"),
     // The open drawing's records: nothing drawn.
     ("drawing.auto_center_mark.inspect", "one drawing record"),

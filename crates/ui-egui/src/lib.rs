@@ -72,6 +72,7 @@ pub mod delete;
 pub mod design_properties;
 pub mod design_report;
 pub mod design_tab_prefs;
+mod design_versions;
 pub mod design_view_ui;
 mod dialog_descriptor;
 mod dialog_drag_undo;
@@ -1323,6 +1324,8 @@ pub struct SolveApp {
     pub reopen_guard_dir: Option<std::path::PathBuf>,
     /// Discard all was clicked in the recovery window: its confirmation is showing (#9299).
     pub recovery_discard_all: bool,
+    /// The design's named versions: the dialog that is open, and the version being opened.
+    pub(crate) design_versions: design_versions::State,
     /// The selection's measurement in the view's corner (#7000).
     pub(crate) quick_measure: quick_measure::QuickMeasure,
     /// An STL or OBJ file waiting for the unit its coordinates are in (`mesh_units`).
@@ -1795,6 +1798,7 @@ impl SolveApp {
             recoverable: Vec::new(),
             reopen_guard_dir: None,
             recovery_discard_all: false,
+            design_versions: Default::default(),
             quick_measure: Default::default(),
             mesh_units: None,
             revision_dialog: None,
@@ -3690,6 +3694,9 @@ impl SolveApp {
         }
         if id == "file.save_all" {
             toolbar::save_all(self);
+            return;
+        }
+        if design_versions::start(self, id) {
             return;
         }
         if matches!(id, "drawing.sheet_sketch" | "drawing.sketch.create")
@@ -6987,6 +6994,7 @@ impl SolveApp {
         design_report::show(self, ui.ctx());
         material_card_review::show(self, ui.ctx());
         recovery_ui::show(self, ui.ctx());
+        design_versions::show(self, ui.ctx());
         mesh_units::show(self, ui.ctx());
         plugin_menu::show(self, ui.ctx());
         stand_up::show(self, ui.ctx());

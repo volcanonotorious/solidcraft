@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use solidcraft_doc::bom;
+use solidcraft_doc::design_versions::with_versions_of;
 use solidcraft_doc::drawing::{self, Drawing};
 use solidcraft_doc::ids::ObjectId;
 use solidcraft_doc::{Document, Feature, FeatureKind, Operation};
@@ -457,7 +458,12 @@ fn undo(s: &mut Session, _p: &Value) -> Result<Value> {
     let prev = s.undo.get(at).cloned().ok_or_else(|| nothing(s, "undo"))?;
     let steps = prev.steps;
     let now = go_to(s, prev, "edit.undo")?;
-    s.undo.remove(at);
+    let prev = s.undo.remove(at);
+    if prev.whole {
+        // The drawings' steps since it, and those that could be redone, are of drawings it replaced.
+        s.undo.truncate(at);
+        s.redo.retain(|step| step.part.is_none());
+    }
     let label = now.label.clone();
     s.redo.push(now);
     s.trim_step_evaluations();
@@ -469,7 +475,10 @@ fn redo(s: &mut Session, _p: &Value) -> Result<Value> {
     let next = s.redo.get(at).cloned().ok_or_else(|| nothing(s, "redo"))?;
     let steps = next.steps;
     let now = go_to(s, next, "edit.redo")?;
-    s.redo.remove(at);
+    let next = s.redo.remove(at);
+    if next.whole {
+        s.redo.retain(|step| step.part.is_none());
+    }
     let label = now.label.clone();
     s.undo.push(now);
     s.trim_undo_history();
@@ -534,7 +543,8 @@ fn repeat(_s: &mut Session, _p: &Value) -> Result<Value> {
 /// Takes the latest of `steps` on `part` ([`Session::history_part`]: the open drawing, else the
 /// model): undo and redo go through one part's steps, and leave the others' where they are.
 fn latest(steps: &[Snapshot], part: Option<u64>) -> Option<usize> {
-    steps.iter().rposition(|step| step.part == part)
+    let at = steps.iter().rposition(|step| step.part == part || step.whole)?;
+    steps.get(at).filter(|step| step.part == part).map(|_| at)
 }
 
 fn nothing(s: &Session, what: &str) -> EngineError {
@@ -556,6 +566,7 @@ fn go_to(s: &mut Session, mut snap: Snapshot, cmd: &str) -> Result<Snapshot> {
         part: snap.part,
         numbers: snap.numbers.clone(),
         steps: snap.steps,
+        whole: snap.whole,
         section: snap.section.as_ref().map(|_| s.section_state()),
         evaluated: if snap.part.is_none() && s.keep_step_evaluations() && solidcraft_doc::step_evaluation_bytes() > 0 {
             s.model.kept_evaluation()
@@ -582,6 +593,8 @@ fn go_to(s: &mut Session, mut snap: Snapshot, cmd: &str) -> Result<Snapshot> {
             ..was.clone()
         },
         // A sheet sketch being edited stays as it is: the model's steps never end or start one.
+        // A step that replaced the whole design puts its drawings back too.
+        None if snap.whole => Snapshot { active_sheet_sketch: None, ..snap },
         None => Snapshot { doc: drawings_from(snap.doc, &s.doc, &explicit_refs), active_sheet_sketch: s.active_sheet_sketch.clone(), ..snap },
     };
     snap.sketching_view = s.historical_sketch_owner(snap.active_sketch, snap.sketching_view);
@@ -604,6 +617,8 @@ fn go_to(s: &mut Session, mut snap: Snapshot, cmd: &str) -> Result<Snapshot> {
         }
     }
     snap.doc = Session::refreshed_sheet_fill_history_document(&s.doc, &snap.doc, snap.part, cmd)?;
+    // No step takes back a named version kept since, or brings back one deleted.
+    snap.doc = with_versions_of(&s.doc, snap.doc);
     let same = Arc::ptr_eq(&s.doc, &snap.doc);
     let entering_sketch = s.active_sketch != snap.active_sketch;
     let moved = s.active_sketch != snap.active_sketch
@@ -633,6 +648,9 @@ fn go_to(s: &mut Session, mut snap: Snapshot, cmd: &str) -> Result<Snapshot> {
         Some(_) => {}
     }
     s.active_sheet_sketch = snap.active_sheet_sketch;
+    if snap.whole && s.open_drawing.is_some_and(|id| s.doc.drawing(id).is_none()) {
+        s.open_drawing = None;
+    }
     s.prune_sheet_sketch_edit();
     s.pending_moves = snap.pending_moves;
     s.exploded = snap.exploded;
