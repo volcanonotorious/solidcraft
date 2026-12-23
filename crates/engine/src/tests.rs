@@ -7983,7 +7983,7 @@ fn step_export_writes_the_unit_asked_for() {
     run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 25, "base": [30, 20, 0], "operation": "cut"}));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("block.step");
-    let mut export = |s: &mut Session, command: &str, more: Value| {
+    let export = |s: &mut Session, command: &str, more: Value| {
         let mut params = json!({"path": path});
         params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         s.execute(command, &params).map(|_| std::fs::read_to_string(&path).unwrap()).map_err(|e| e.to_string())
