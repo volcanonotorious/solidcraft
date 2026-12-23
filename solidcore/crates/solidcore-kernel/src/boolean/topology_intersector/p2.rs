@@ -184,6 +184,7 @@ use super::p1::{
     IntersectorBrep, TopologyIntersector,
 };
 use super::p3::IntersectorBrepP3;
+use super::shared_edge_lens::drop_lenses_beside_shared_edges;
 
 const OP_REGISTER: &str = "boolean::topology_intersector::p2::register_existing_ssi";
 const OP_SQUEEZE: &str = "boolean::topology_intersector::p2::check_for_squeeze_vertices";
@@ -1971,6 +1972,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         #[cfg(test)]
         super::curved_strip::probe(k, &*brep, &intersections)?;
         drop_strip_crossings(k, &*brep, &mut intersections, approx_tol)?;
+
+        // Not upstream (issue 36677): a curve that leaves an edge both faces share and comes
+        // back to it over a strip within the tolerance of both is no event (module docs of
+        // `shared_edge_lens`).
+        drop_lenses_beside_shared_edges(k, &*brep, &mut intersections, approx_tol)?;
 
         // Not upstream (#29376): an edge that lies along a face of the other operand within
         // the error of its own construction takes the curves that face cuts beside it

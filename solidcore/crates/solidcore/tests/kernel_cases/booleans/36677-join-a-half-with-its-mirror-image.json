@@ -1,0 +1,56 @@
+{
+  "area": "booleans",
+  "bodies": {
+    "b1": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [
+        "b1",
+        "b2"
+      ],
+      "op": "boolean",
+      "outputs": [
+        "b3"
+      ],
+      "params": {
+        "op": "union"
+      }
+    }
+  ],
+  "case": "36677-join-a-half-with-its-mirror-image",
+  "expected": {
+    "body_count": 1,
+    "edges": 32,
+    "faces": 12,
+    "method": "The halves touch in the plane x = 0 and share no volume, so V is twice the half's. The half's is the flux of (x, 0, 0) through its walls, and the plane x = 0 adds nothing to it. Integrated outside the kernel over the recorded surfaces up to x = 0 (Gauss, unchanged from 30 to 60 spans): 28628.02526 - 22094.87499 + 896.91409 - 759.86000 - 3.68652 - 2.42660 = 6664.09124. Counts: each half has 6 walls and 3 faces on the plane, which the join removes, 6 + 6 = 12 faces; of a half's 14 vertices and 21 edges 10 and 10 lie on the plane, and the halves share those, so 4 + 4 + 10 = 18 vertices and 11 + 11 + 10 = 32 edges",
+    "source": "analytic",
+    "tolerance": {
+      "rel": 1e-06
+    },
+    "vertices": 18,
+    "volume_mm3": 13328.1825
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "records": "36677-join-a-half-with-its-mirror-image.bodies.json.gz",
+  "result": [
+    {
+      "body": "Joined halves",
+      "made": "b3"
+    }
+  ],
+  "sources": [
+    "issue 36677"
+  ],
+  "ungraded": [],
+  "what": "half a thickened loft joined with its mirror image: one valid solid, not a refusal. The walls meet the mirror plane at a few degrees, so across it they cross each other so flatly that their intersection ran beside the shared edges, up to 1.2e-4 mm off, and cut slivers there",
+  "why_not": []
+}

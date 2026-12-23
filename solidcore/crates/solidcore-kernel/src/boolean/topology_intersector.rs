@@ -18,6 +18,7 @@ pub mod p1;
 pub mod p2;
 pub mod p3;
 mod seam_straddle;
+mod shared_edge_lens;
 
 pub use p1::{
     EdgeFaceIntersect, ExistingSsi, FaceFaceCoincidence, FaceFaceIntersect, ImprintFace,

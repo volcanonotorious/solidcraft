@@ -1,0 +1,1 @@
+boolean: two bodies that share a face and whose walls meet along its edges at a small angle, as a half and its mirror image do, are joined without slivers beside those edges

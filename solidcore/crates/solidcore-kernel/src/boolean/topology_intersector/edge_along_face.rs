@@ -72,6 +72,16 @@
 //! stays refused (#23885). A chain piece cut by a fitted face stops the rule for E like a
 //! grazing piece that is no part of the chain.
 //!
+//! **Not along an edge of G.** When a piece of the chain ends on E at a point that is also on an
+//! edge F of G, and runs parallel to F there, E does not weave about the inside of G: it runs
+//! along F and crosses it at a small angle. F bounds the other operand and no chain merges it
+//! with E, so a raise of E would cover F on both sides of the crossing, against the rule that
+//! a tube stays clear of what it does not bound (`docs/validity-and-tolerances.md` §8), and the
+//! faces the two bound together fail Face tests 33 and 34. Nothing changes then for E. The case
+//! (issue 36616): a loft along the curved edge of a board, 6e-3 off it, crosses it at 5e-4 rad;
+//! the board's wall cuts the loft's round beside the loft's bottom edge between two crossings,
+//! and the board's own bottom edge runs through both of them.
+//!
 //! **What it leaves alone.** An edge whose curve is a line or a conic is exact, not an
 //! approximation of where it should lie: a cut that takes a thin strip off a straight or a
 //! circular edge is imprinted as before. A closed edge is left to the run test's seam
@@ -302,6 +312,10 @@ pub(super) fn merge_runs_beside_edges<O: ClassObject + Ord>(
                     let grazes = (touches[0] && tangent[0]) || (touches[1] && tangent[1]);
                     // written so that a NaN bound is not near
                     if exact && g < limit && tangent == [true, true] {
+                        if leaves_along_an_edge(k, &*brep, pair, second, (kk, ll), touches)? {
+                            all_near = false;
+                            break 'pairs;
+                        }
                         any_returns |= touches == [true, true];
                         gap = gap.max(g);
                         runs.push((pi, kk, ll, params));
@@ -335,4 +349,34 @@ pub(super) fn merge_runs_beside_edges<O: ClassObject + Ord>(
         }
     }
     Ok(merged)
+}
+
+/// Whether interval `ll` of curve `kk` of `pair`, on the edge's side `second`, ends on the edge
+/// (`touches`, its start and its end) at a point of an edge of the other operand's face, where
+/// the interval runs parallel to that edge (module docs, "Not along an edge of G").
+fn leaves_along_an_edge<O: ClassObject + Ord>(
+    k: &Kernel,
+    brep: &impl IntersectorBrepP2<O>,
+    pair: &FacePairIntersection<O>,
+    second: bool,
+    (kk, ll): (usize, usize),
+    touches: [bool; 2],
+) -> Result<bool> {
+    let Some(cc) = side_classes(pair, !second).get(kk) else {
+        return Ok(false);
+    };
+    if ll >= cc.size() {
+        return Ok(false);
+    }
+    let ivl = cc.at(ll)?;
+    for (at_end, (end, touch)) in [&ivl.start, &ivl.end].into_iter().zip(touches).enumerate() {
+        let (true, PointClassType::Edge, Some(f)) = (touch, end.point_class(), end.object()) else {
+            continue;
+        };
+        let parallel = cc.interval_tangent_to_edge(k, brep, ll, f, [end.t_param(); 2])?;
+        if parallel.get(at_end) == Some(&true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

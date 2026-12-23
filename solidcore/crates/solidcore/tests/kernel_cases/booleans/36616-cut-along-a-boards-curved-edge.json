@@ -1,0 +1,53 @@
+{
+  "area": "booleans",
+  "bodies": {
+    "b1": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [
+        "b1",
+        "b2"
+      ],
+      "op": "boolean",
+      "outputs": [
+        "b3"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    }
+  ],
+  "case": "36616-cut-along-a-boards-curved-edge",
+  "expected": {
+    "body_count": 1,
+    "method": "Board: a polygon with one side the cubic (0,0) (40,0) (60,30) (100,30), area 9800, times 8.6 = 84280. Cutter: a loft whose side follows that cubic and lies up to 6e-3 mm to either side of it. Its section at each height was integrated outside the kernel, from its two recorded surfaces (Green's theorem on 8001 points, 24 Gauss heights): 4773.49664, of which 0.05568 lies past the board's side. V = 84280 - (4773.49664 - 0.05568) = 79506.55904. Of that, 1.288 mm3 is two loose skins at most 6.1e-3 mm thick, left where the cutter's side lies inside the board's",
+    "source": "analytic",
+    "tolerance": {
+      "rel": 1e-07
+    },
+    "volume_mm3": 79506.55904
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "records": "36616-cut-along-a-boards-curved-edge.bodies.json.gz",
+  "result": [
+    {
+      "body": "Board",
+      "made": "b3"
+    }
+  ],
+  "sources": [
+    "issue 36616"
+  ],
+  "ungraded": [],
+  "what": "a board cut by a loft that runs along its curved edge: one valid result, not a refusal. The loft's side and the board's cross at 5e-4 rad, four hundredths of a degree; one crossing of their edges was missed, and the merge then put a face in a wrong sector. The cutter does not follow the curve exactly, so thin skins of the board stay beside it: that is the loft's, not the cut's",
+  "why_not": []
+}
