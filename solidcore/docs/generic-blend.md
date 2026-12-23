@@ -757,18 +757,18 @@ ball's sphere. Setback: the rounds stop short and a 2n-sided hole is filled.*
   which runs on past it. The rounds are then built in turns: the session names the two at every
   such corner of the blend (`FilletSession::creases_leaving_rounds`), each chain of rounds is
   built after those it ends on (`pinched_wall::plan_ordered`), and ops builds them so
-  (`leaving_in_turns`). The first is alone at the vertex, where more than three edges of one
-  convexity meet and no one face ends it: it runs on past the vertex until the body's faces have
-  cut it, its surfaces reaching as far as the last of the vertex's edges leaves it
-  (`trace_reach.rs`, `lone_end_reach`). The mitre is refused, naming which, where the turns do
-  not build either; where a rail's end is
-  not found on its side edge's own span (no crossing found, or one past the edge's end or on
-  the next edge between the same two faces); where a side edge is not of the rounds' convexity
-  (of the other, or smooth); where the far end is not found, or the common point found is not
-  inside the end face, not inside both rounds or not on the vertex's side of the rails'
-  crossing (not found is said as not found, never as a size); and where the rails, taken to
-  second order at the vertex, have no crossing on the shared face beside the vertex ahead of it
-  along both edges. Of the last, rounded edges that run on into each other with different
+  (`leaving_in_turns`), chamfers alike. The first is alone at the vertex, where more than three
+  edges of one convexity meet and no one face ends it: it runs on past the vertex until the
+  body's faces have cut it, its surfaces reaching as far as the last of the vertex's edges leaves
+  it (`trace_reach.rs`, `lone_end_reach`). The mitre is refused, naming which, where the turns do
+  not build either; where a rail's end is not found on its side edge's own span (no crossing
+  found, or one past the edge's end or on the next edge between the same two faces); where a side
+  edge is not of the rounds' convexity (of the other, or smooth); where the far end is not found,
+  or the common point found is not inside the end face, not inside both rounds or not on the
+  vertex's side of the rails' crossing (not found is said as not found, never as a size); and
+  where the rails, taken to second order at the vertex, have no crossing on the shared face
+  beside the vertex ahead of it along both edges. Of the last, rounded edges that run on into
+  each other with different
   sections either side of the end face (an outline's edge below and above a pocket's floor)
   have rails side by side at every size and so no mitre; the right result there is a step,
   each round ending on the end face as an End of its own, a different event, not built yet.

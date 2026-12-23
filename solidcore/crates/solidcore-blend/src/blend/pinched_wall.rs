@@ -599,13 +599,12 @@ fn chains_split_at(
     chain_of
 }
 
-/// (tangency-labs/solidcraft#35929) The turn each of the edges `picked` is built in where, at
-/// some vertices, one round has to be built before the one beside it: `ordered` holds the two
-/// picked edges at each such vertex by their places, the one to build first, first
-/// (`FilletSession::creases_leaving_rounds`). Picked edges that share any other vertex are built
-/// in one turn, and each chain takes the first turn after those of every chain that has to come
-/// before it. `None` where `ordered` is empty, a pair shares no vertex, or no order holds (a
-/// chain would have to be built before itself).
+/// (#35929) The turn each of the edges `picked` is built in where, at some vertices, one round has
+/// to be built before the one beside it: `ordered` holds the two picked edges at each such vertex
+/// by their places, the one to build first, first (`FilletSession::creases_leaving_rounds`).
+/// Picked edges that share any other vertex are built in one turn, and each chain takes the first
+/// turn after those of every chain that has to come before it. `None` where `ordered` is empty, a
+/// pair shares no vertex, or no order holds (a chain would have to be built before itself).
 ///
 /// # Errors
 /// Cancellation, and failures reading the edges' vertices.

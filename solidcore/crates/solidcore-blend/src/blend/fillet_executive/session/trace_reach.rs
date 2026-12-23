@@ -194,10 +194,9 @@ fn oblique_end_reach(
     })
 }
 
-/// (not upstream, tangency-labs/solidcraft#35929) The ends of `solver`'s edge the round runs on
-/// past until the body's own faces have cut it: the vertices among `corners` where it is the only
-/// blended edge of more than three, all of its convexity, which `make_nx1_corner_topology` leaves
-/// to the global merge.
+/// (not upstream, #35929) The ends of `solver`'s edge the round runs on past until the body's own
+/// faces have cut it: the vertices among `corners` where it is the only blended edge of more than
+/// three, all of its convexity, which `make_nx1_corner_topology` leaves to the global merge.
 pub(crate) fn lone_ends(
     k: &Kernel,
     target: &mut Brep,
@@ -252,10 +251,9 @@ pub(crate) fn lone_ends(
     Ok(ends)
 }
 
-/// (not upstream, tangency-labs/solidcraft#35929) How far past its end at one of `lone_ends` the
-/// round has to run to leave the body there ([`lone_ends`]). No end face closes the round at such
-/// a vertex: it runs on past it until the body's faces have cut it, and one that stops short
-/// leaves its trim open.
+/// (not upstream, #35929) How far past its end at one of `lone_ends` the round has to run to
+/// leave the body there ([`lone_ends`]). No end face closes the round at such a vertex: it runs
+/// on past it until the body's faces have cut it, and one that stops short leaves its trim open.
 ///
 /// In a section square to the filleted edge, `s` past the vertex, the round takes off what lies
 /// between the wedge's corner and the ball's circle, and the body's outline there is a chain of

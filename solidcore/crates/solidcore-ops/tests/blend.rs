@@ -24229,6 +24229,8 @@ impl RoundedWedge {
 /// ball's circle, of the length of that piece: in polar coordinates about the ball's centre, from
 /// the circle to the nearer plane at `r / cos(beta - |a|)`.
 fn rounds_take(planes: &[(Vec3, f64)], rounds: &[RoundedWedge]) -> f64 {
+    // of the angle each side of the section's middle, and of the depth
+    const PANELS: [usize; 2] = [24, 8];
     let rule = gauss_legendre(8);
     let mut taken = 0.0;
     for (i, round) in rounds.iter().enumerate() {
@@ -24248,7 +24250,6 @@ fn rounds_take(planes: &[(Vec3, f64)], rounds: &[RoundedWedge]) -> f64 {
             }
             (hi - lo).max(0.0)
         };
-        const PANELS: [usize; 2] = [24, 8];
         for side in [-1.0, 1.0] {
             let da = round.beta / PANELS[0] as f64;
             for p in 0..PANELS[0] {
@@ -24333,7 +24334,7 @@ fn hub_edges(body: &Body, draft: f64) -> [(usize, [usize; 2]); 4] {
     ]
 }
 
-/// (tangency-labs/solidcraft#35929) A drafted hexagon's corner edge rounded alone: at V, where
+/// (#35929) A drafted hexagon's corner edge rounded alone: at V, where
 /// four edges of one convexity meet, no face ends the round, so it runs on below mid height until
 /// it has left the body across the corner edge there, which stands `2 draft'` off its line. The
 /// round's circle begins `r (1 / sin 60 - 1)` from the corner, so at 2 degrees it runs
@@ -24363,7 +24364,7 @@ fn a_round_alone_at_a_vertex_of_four_edges_runs_on_until_it_leaves_the_body() {
     }
 }
 
-/// (tangency-labs/solidcraft#35929) A drafted hexagon's corner edge rounded together with the
+/// (#35929) A drafted hexagon's corner edge rounded together with the
 /// mid-height crease beside it: the wide corner edge's round runs on past V over the crease's
 /// other face, and the crease's narrow one ends on it there, short of the face between the two
 /// edges not rounded. The corner used to be refused at every size; the rounds are built in turns,
@@ -24404,13 +24405,13 @@ fn a_narrow_round_ends_on_the_wide_one_beside_it_at_a_vertex_of_four_edges() {
     }
 }
 
-/// (tangency-labs/solidcraft#35929) Every upper corner edge of the drafted hexagon rounded with
+/// (#35929) Every upper corner edge of the drafted hexagon rounded with
 /// every other crease: each crease ends on a corner edge's round at both its ends, so the turns
 /// are split at all six vertices, not only at the first the kernel refuses.
 #[test]
 fn narrow_rounds_end_on_the_wide_ones_at_both_their_ends() {
-    rig_fixes();
     const DRAFT: f64 = 2.0;
+    rig_fixes();
     let (body, planes) = drafted_hub(DRAFT);
     let before = volume(&body);
     let down = 2.4 * 2.0 / 3.0_f64.sqrt() * det::tan(DRAFT.to_radians());
@@ -24443,15 +24444,15 @@ fn narrow_rounds_end_on_the_wide_ones_at_both_their_ends() {
     assert!((taken - expected).abs() < 1e-6, "{taken} != {expected}");
 }
 
-/// (tangency-labs/solidcraft#35929) The drafted hexagon as a closed hollow in a block: its edges
+/// (#35929) The drafted hexagon as a closed hollow in a block: its edges
 /// are concave and their rounds fill what the hub's take. The corner edge and the crease used to
 /// be refused as a convex and a concave round: each round was taken from the side of the face its
 /// edge's first use was on, the material's for one and the hollow's for the other.
 #[test]
 fn rounds_beside_each_other_in_a_closed_hollow_are_of_one_convexity() {
     use solidcore_ops::{boolean::boolean, BooleanOp};
-    rig_fixes();
     const DRAFT: f64 = 2.0;
+    rig_fixes();
     for r in [0.3, 1.27] {
         let (hub, planes) = drafted_hub(DRAFT);
         let block = make_box([-20.0, -20.0, -10.0], [40.0, 40.0, 20.0]).unwrap();
@@ -24503,14 +24504,14 @@ fn less_half_space(body: Body, out: Vec3, level: f64) -> Body {
     boolean(body, past, BooleanOp::Subtract).unwrap().unwrap()
 }
 
-/// (tangency-labs/solidcraft#35929) Chamfers on the same two edges of the drafted hexagon. A
+/// (#35929) Chamfers on the same two edges of the drafted hexagon. A
 /// chamfer of `d` along both faces cuts at the plane square to the wedge's bisector through the
 /// points `d` from the edge on them, so the hub less both is the convex body inside its planes and
 /// the two chamfers', whichever is cut first. That body is the hub cut by the two half-spaces.
 #[test]
 fn chamfers_beside_each_other_at_a_vertex_of_four_edges_build_in_turns() {
-    rig_fixes();
     const DRAFT: f64 = 2.0;
+    rig_fixes();
     for d in [0.3, 1.27] {
         let (body, planes) = drafted_hub(DRAFT);
         let [(crease, [a, b]), _, (corner, [c, e]), _] = hub_edges(&body, DRAFT);

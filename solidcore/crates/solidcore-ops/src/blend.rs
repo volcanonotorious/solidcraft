@@ -592,7 +592,7 @@ struct Stopped {
     crossing: Vec<EdgeId>,
     /// The kernel's `FilletSession::bands_meeting_at_free_ends` (#19967), for chamfers.
     meeting: Vec<EdgeId>,
-    /// The kernel's `FilletSession::creases_leaving_rounds` (tangency-labs/solidcraft#35929).
+    /// The kernel's `FilletSession::creases_leaving_rounds` (#35929).
     leaving: Vec<EdgeId>,
 }
 
@@ -4498,7 +4498,7 @@ fn blend_routes(
         other => other,
     };
     let blended = match blended {
-        // (not upstream, #35929) rounds refused at a vertex of four edges because the crease of
+        // (not upstream, #35929) blends refused at a vertex of four edges because the crease of
         // two leaves one of them short of the face it would end on: in turns, in the order the
         // kernel names
         Err(refused @ Error::CornerUnsupported { .. })
@@ -5009,14 +5009,14 @@ fn crossing_in_turns(
     Ok(None)
 }
 
-/// (tangency-labs/solidcraft#35929) The rounds of `asked` built in turns where at a vertex of four
-/// edges the crease of two of them leaves one before it reaches the face between the two edges
-/// not rounded (`leaving`, each pair by its places in `asked.edges`, the round the other ends on
-/// first): a drafted hexagon's corner edge and the edge its two halves meet in, where the corner's
-/// round is by far the wider. Together they would need a corner that ends on two faces, which the
-/// Mitre turn does not build. Built in this order the first runs on past the vertex as the End
-/// of one edge does there, and the second, on what it left, ends on its face: `body` less what
-/// both take off, as their mitre would leave it.
+/// (#35929) The blends of `asked` built in turns where at a vertex of four edges the crease of
+/// two of them leaves one before it reaches the face between the two edges not blended
+/// (`leaving`, each pair by its places in `asked.edges`, the blend the other ends on first): a
+/// drafted hexagon's corner edge and the edge its two halves meet in, where the corner's band is
+/// by far the wider. Together they would need a corner that ends on two faces, which the Mitre
+/// turn does not build. Built in this order the first runs on past the vertex as the End of one
+/// edge does there, and the second, on what it left, ends on its face: `body` less what both
+/// take off, as their mitre would leave it.
 ///
 /// The turns are the kernel's ([`ordered_plan`]): the edges that share any other vertex go
 /// together, each chain after those it ends on. The edges are found again by their tags
