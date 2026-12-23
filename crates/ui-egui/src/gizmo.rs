@@ -603,12 +603,21 @@ fn show_with(
             Change::Translate(basis.map_or(d, |basis| snap_plane(d, basis, step, free)))
         }
     };
-    if done {
-        ui.data_mut(|d| d.remove::<State>(id));
-    } else {
-        ui.data_mut(|d| d.insert_temp(id, st));
-    }
+    ui.data_mut(|d| {
+        d.insert_temp(id.with("held"), (st.center, p));
+        if done {
+            d.remove::<State>(id);
+        } else {
+            d.insert_temp(id, st);
+        }
+    });
     Some(Drag { handle: st.handle, change, started, done })
+}
+
+/// Where the triad's centre was when the drag [`show`] just reported began, and the pointer (where
+/// it let go, in the drag's last frame).
+pub(crate) fn held_at(ui: &egui::Ui, id: egui::Id) -> Option<(Vec3, Pos2)> {
+    ui.data(|d| d.get_temp(id.with("held")))
 }
 
 fn arrow(painter: &egui::Painter, a: Pos2, b: Pos2, col: Color32, hot: bool) {

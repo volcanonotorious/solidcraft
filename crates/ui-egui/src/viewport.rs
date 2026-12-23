@@ -687,6 +687,8 @@ pub struct ViewportState {
     pub(crate) refused_press: bool,
     /// Which snaps a part dragged in Assemble mode takes (the mode's snap bar).
     pub(crate) assemble_snap: crate::assemble_snap::Kinds,
+    /// A Move or Set Pivot triad dragged with Snap To's While Dragging on (#18124).
+    pub(crate) snap_drag: Option<crate::snap_to::Held>,
     /// Extrude by pulling a face or profile.
     pub(crate) drag_extrude: crate::drag_extrude::State,
     /// The plane the grid was last drawn on while Preferences ▸ Grid follows the view is on
@@ -9569,6 +9571,8 @@ pub fn candidates(app: &SolveApp, hits: &[Hit]) -> Vec<(Hit, Sel)> {
 pub(crate) fn snap_allowed(app: &SolveApp, snaps: bool, h: &Hit) -> bool {
     let off = |k: &str| app.ui.pick_off.iter().any(|x| x == k);
     match h {
+        // Snap To's Corners off (#18124): the edge or the face under the corner is taken.
+        Hit::Vertex { body, point } if !body.is_empty() && !crate::snap_to::takes_vertex(app, *point) => false,
         _ if !snaps => true,
         Hit::Edge { .. } => !off("edges"),
         Hit::Vertex { .. } => !off("vertices"),
@@ -15661,6 +15665,7 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
     }
     // The ring a part Alt-dragged in Assemble mode turns on.
     crate::occurrence_rotate::paint(app, painter, proj);
+    crate::placed_pivot::draw(app, painter, proj);
     let t = Tokens::get();
     // An Origin point whose Browser row is under the pointer: lit like a hovered dot, and drawn
     // for the hover only when it is hidden (#15658).

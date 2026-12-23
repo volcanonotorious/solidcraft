@@ -294,6 +294,7 @@ pub(crate) fn fields<'a>(doc: &Document, kind: &'a mut crate::dialogs::Kind) -> 
             [distance, distance2, distance3].into_iter().filter(|text| !text.trim().is_empty()).collect()
         }
         D::TransformFace { translate, origin, .. } => translate.iter_mut().chain(origin).collect(),
+        D::SetPivot(form) => form.at.iter_mut().collect(),
         D::MeshConvert { tolerance, .. } => vec![tolerance],
         D::MeshSectionStack { from, to, spacing, .. } => vec![spacing, from, to],
         D::Thread { length, options, .. } => {

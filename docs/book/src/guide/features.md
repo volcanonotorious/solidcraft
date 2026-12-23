@@ -784,6 +784,49 @@ Revolve and Extrude's To Object, a surface patch's pass-through points, and Move
 points), a circular edge stands for its centre. A hovered circle shows a small star at its centre.
 A construction point keeps the edge, so it follows the circle's centre as the model changes.
 
+### What a pick or a drag snaps to
+
+While you place something in 3D (**Move/Copy**, **Set Pivot**, **Align**, and a box, sphere or
+other primitive placed by a point), hovering an edge or a face offers its points: corners, edge
+midpoints, the centres of round edges, and face centres. Open **Snap To** at the end of the
+dialog's options to switch each kind on or off. With **Corners and ends** off, for example, a
+click near a corner takes the edge or the face there.
+
+The dialogs with arrows to drag have three more options:
+
+- **While dragging** (off to begin with): the drag stops at those points on the other bodies when
+  the pointer is over one. The ball in the middle lands on the point; an arrow or a square moves
+  along its own directions only, until it is level with the point.
+- **Increments**: a drag moves in even steps. Untick it to drag freely.
+- **Step**: how long one step is, such as `2.5 mm`. Empty uses the grid shown on screen.
+
+The choices stay as you set them for the next tool. Holding the free-drag key (Alt by default)
+leaves out snapping and steps for that drag.
+
+### A pivot to turn and scale about
+
+**Set Pivot** (Model › Arrange, or the command palette) places a pivot, as the 3D cursor of other
+tools does. Pick a point, type **Pivot X**, **Pivot Y** and **Pivot Z**, or drag the arrows, then
+choose **OK**. A ring with four ticks marks it in the view.
+
+While a pivot is placed, the triad of a **Free Move** stands on it and its rings turn about it,
+**Rotate** about an origin axis turns about that direction through it, and **Scale** grows the
+bodies about it. So to swing a door, put the pivot on its hinge once, then move it as often as you
+like. A pivot or base point given in the dialog itself comes first, as does an edge, a face or a
+construction axis picked as Rotate's axis, and unticking **Use pivot** leaves the placed one out. A
+move or scale you made keeps the point it was made with when you edit it.
+
+The pivot belongs to the view, not to the timeline, so placing it is no undo step. Saving a
+[named view](window-reference.md#browser) keeps it with the view, and restoring that view places it
+there again; a view saved without a pivot leaves yours where it is. **Clear Pivot** removes it.
+From a script, `view.set_pivot {at}` takes a point in mm and `view.reset_pivot` removes it.
+`view.save` keeps the pivot placed then, unless its `camera` names a `pivot` of its own:
+
+```json
+{"command": "view.set_pivot", "params": {"at": [40, 30, 0]}}
+{"command": "view.save", "params": {"name": "At the hinge", "camera": {"target": [20, 15, 5], "yaw": 0.6, "pitch": 0.4, "distance": 150}}}
+```
+
 `timeline.inspect {feature}` returns a feature's `definition`: the fields `timeline.edit` changes,
 with their current values. `timeline.edit {feature, set}` merges `set` into that definition
 (objects are merged field by field, anything else replaces the value), rebuilds the feature and

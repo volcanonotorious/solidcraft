@@ -6,7 +6,8 @@ use super::{
     BrowserMoveParams, BrowserMoved, BrowserOrderParams, BrowserOrdered, BrowserRenameGroupParams, BrowserUngroupParams, BrowserUngrouped,
     BrowserVisibilityParams, BrowserVisibilityResult, DocumentUnitsParams, DocumentUnitsResult, FindParams, FindResult, RedefineSketchParams,
     RedefineSketchResult, RepairParams, RepairResult, ViewApplyParams, ViewDeleteParams, ViewDeleted, ViewFrameParams, ViewFrameResult, ViewHome,
-    ViewListParams, ViewListResult, ViewRenameParams, ViewRenamed, ViewSaveParams, ViewSaved, VisibilityState,
+    ViewListParams, ViewListResult, ViewPivot, ViewRenameParams, ViewRenamed, ViewResetPivotParams, ViewSaveParams, ViewSaved, ViewSetPivotParams,
+    VisibilityState,
 };
 use crate::Session;
 use crate::browser_find::MAX_PATTERN_CHARS;
@@ -716,8 +717,15 @@ fn the_view_schemas_take_what_the_handlers_read() {
             (json!({"name": "N"}), false),
             (json!({"camera": cam(json!({"distance": 0}))}), false),
             (json!({"camera": {"yaw": 0}}), false),
+            (json!({"camera": cam(json!({"pivot": [1, 2, 3]}))}), true),
+            (json!({"camera": cam(json!({"pivot": [1, 2]}))}), false),
         ],
     );
+    takes(
+        input_schema_for::<ViewSetPivotParams>(),
+        &[(json!({"at": [1, 2, 3]}), true), (json!({"at": [1, 2]}), false), (json!({}), false), (json!({"at": [0, 0, 0], "x": 1}), false)],
+    );
+    takes(input_schema_for::<ViewResetPivotParams>(), &[(json!({}), true), (json!({"at": [1, 2, 3]}), false)]);
     takes(
         input_schema_for::<ViewApplyParams>(),
         &[
@@ -787,6 +795,14 @@ fn view_and_redefine_replies_match_the_output_schema() {
     assert_eq!(deleted, json!({"deleted": "Overview"}));
     let empty = run("view.list", json!({}), output_schema_for::<ViewListResult>());
     assert_eq!(empty["views"].as_array().map(Vec::len), Some(2), "{empty}");
+
+    let placed = run("view.set_pivot", json!({"at": [1, 2, 3.5]}), output_schema_for::<ViewPivot>());
+    assert_eq!(placed, json!({"pivot": [1.0, 2.0, 3.5]}));
+    run("view.save", json!({"camera": CAMERA(), "name": "Hinge"}), output_schema_for::<ViewSaved>());
+    let listed = run("view.list", json!({}), output_schema_for::<ViewListResult>());
+    assert_eq!(listed["views"][2]["pivot"], json!([1.0, 2.0, 3.5]), "{listed}");
+    let removed = run("view.reset_pivot", json!({}), output_schema_for::<ViewPivot>());
+    assert_eq!(removed, json!({"pivot": null}));
 
     let camera = output_schema_for::<CameraReply>;
     for view in ["front", "back", "top", "iso", "home"] {

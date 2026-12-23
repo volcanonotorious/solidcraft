@@ -2252,6 +2252,20 @@ fn named_views_save_restore_rename_and_delete() {
     assert!(app.cam_anim.is_some());
 }
 
+/// #18124: New Named View keeps the pivot placed with Set Pivot, and Restore places it again.
+#[test]
+fn a_named_view_from_the_menu_keeps_the_placed_pivot() {
+    let mut app = sample_app();
+    let hinge = Vec3::new(40.0, 0.0, 5.0);
+    app.run("view.set_pivot", json!({"at": [40, 0, 5]})).unwrap();
+    act(&mut app, &Target::NamedViews, "New Named View");
+    app.start("view.reset_pivot");
+    assert_eq!(app.session.pivot, None, "Clear Pivot runs at once");
+    assert!(app.dialog.is_none());
+    act(&mut app, &Target::NamedView { name: "Named View1".into() }, "Restore");
+    assert_eq!(app.session.pivot, Some(hinge));
+}
+
 #[test]
 fn units_menu_changes_the_design_units_and_new_designs_take_the_preference() {
     let mut app = sample_app();

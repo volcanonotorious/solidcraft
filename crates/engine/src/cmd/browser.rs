@@ -17,7 +17,7 @@ use solidcraft_doc::{BrowserEntry, FeatureKind, MAX_GROUP_NESTING, PlaneRef};
 use super::CommandSpec;
 use super::features::{add_feature, check_expr};
 use crate::browser_find::{Kind, MAX_PATTERN_CHARS, Pattern};
-use crate::params::{bad, bool_, expr, str_};
+use crate::params::{bad, bool_, expr, req_vec3, str_};
 use crate::schema::browser::{
     BodyRenameParams, BodyRenamed, BrowserFoldParams, BrowserFoldResult, BrowserGroupMade, BrowserGroupParams, BrowserGroupRenamed,
     BrowserMoveParams, BrowserMoved, BrowserOpacityParams, BrowserOpacityResult, BrowserOrderParams, BrowserOrdered, BrowserRenameGroupParams,
@@ -26,8 +26,8 @@ use crate::schema::browser::{
     Isolated, MAX_FOLD_KEY_BYTES, MAX_FOLD_KEYS, OccurrenceEnableParams, OccurrenceEnableResult, OpacityState, PlaneFrame, PlaneSizeParams,
     PlaneSized, RedefineAttachment, RedefineSketchParams, RedefineSketchResult, RenamedBody, RepairDone, RepairFace, RepairHole, RepairParams,
     RepairResult, RepairSewn, ShowHiddenAtParams, ShownHiddenBody, ViewApplyParams, ViewDeleteParams, ViewDeleted, ViewFrameParams, ViewFrameResult,
-    ViewHome, ViewListParams, ViewListResult, ViewRenameParams, ViewRenamed, ViewResetHomeParams, ViewSaveParams, ViewSaved, ViewSetHomeParams,
-    VisibilityState,
+    ViewHome, ViewListParams, ViewListResult, ViewPivot, ViewRenameParams, ViewRenamed, ViewResetHomeParams, ViewResetPivotParams, ViewSaveParams,
+    ViewSaved, ViewSetHomeParams, ViewSetPivotParams, VisibilityState,
 };
 use crate::schema::view_navigation::CameraReply;
 use crate::schema::{TypedContract, output_schema_for};
@@ -59,6 +59,8 @@ const VIEW_LIST_CONTRACT: TypedContract<ViewListParams> = TypedContract::new();
 const VIEW_APPLY_CONTRACT: TypedContract<ViewApplyParams> = TypedContract::new();
 const VIEW_SET_HOME_CONTRACT: TypedContract<ViewSetHomeParams> = TypedContract::new();
 const VIEW_RESET_HOME_CONTRACT: TypedContract<ViewResetHomeParams> = TypedContract::new();
+const VIEW_SET_PIVOT_CONTRACT: TypedContract<ViewSetPivotParams> = TypedContract::new();
+const VIEW_RESET_PIVOT_CONTRACT: TypedContract<ViewResetPivotParams> = TypedContract::new();
 const PLANE_SIZE_CONTRACT: TypedContract<PlaneSizeParams> = TypedContract::new();
 const VIEW_FRAME_CONTRACT: TypedContract<ViewFrameParams> = TypedContract::new();
 
@@ -122,7 +124,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("camera")
         .contract(&VIEW_SAVE_CONTRACT)
         .output(output_schema_for::<ViewSaved>)
-        .params("name?; camera: {target: [x,y,z], yaw, pitch, distance, fov?, roll?, up?: z|y} (replaces a view of the same name). A name view.apply reads as a standard view (front, back, top, bottom, left, right, iso, home or isometric, in any letter case) is warned about: the standard view comes first, so give the saved view a name of its own"),
+        .params("name?; camera: {target: [x,y,z], yaw, pitch, distance, fov?, roll?, up?: z|y, pivot?: [x,y,z]} (replaces a view of the same name; the view keeps the pivot placed now, or the one the camera carries). A name view.apply reads as a standard view (front, back, top, bottom, left, right, iso, home or isometric, in any letter case) is warned about: the standard view comes first, so give the saved view a name of its own"),
     CommandSpec::new("view.plane_size", "Resize Plane", crate::checked!("view.plane_size", plane_size))
         .icon("scale")
         .contract(&PLANE_SIZE_CONTRACT)
@@ -151,6 +153,22 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ViewHome>)
         .enabled(has_home_view)
         .params("(none) Home frames the model from the iso view again"),
+    CommandSpec::new("view.set_pivot", "Set Pivot", crate::checked!("view.set_pivot", view_set_pivot))
+        .icon("point")
+        .noundo()
+        .contract(&VIEW_SET_PIVOT_CONTRACT)
+        .output(output_schema_for::<ViewPivot>)
+        .params(
+            "at: [x, y, z] (world mm) → pivot. The point Rotate, Scale and Free Move turn and scale about in the window while they are given no pivot of their own; \
+             solid.move and solid.scale take their own `origin`. View state: not an undo step, but view.save keeps it with the view and view.apply places it again",
+        ),
+    CommandSpec::new("view.reset_pivot", "Clear Pivot", crate::checked!("view.reset_pivot", view_reset_pivot))
+        .icon("point")
+        .noundo()
+        .contract(&VIEW_RESET_PIVOT_CONTRACT)
+        .output(output_schema_for::<ViewPivot>)
+        .enabled(has_pivot)
+        .params("(none) → pivot: null. Rotate, Scale and Free Move then work as if none had been placed"),
     CommandSpec::new("view.list", "List Named Views", crate::checked!("view.list", view_list))
         .icon("list")
         .noundo()
@@ -158,7 +176,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ViewListResult>)
         .doc_only()
         .params(
-            "no parameters → views: [{name, target, yaw, pitch, distance, fov, roll, up, frame?}] (mm and radians, as view.save takes a camera), \
+            "no parameters → views: [{name, target, yaw, pitch, distance, fov, roll, up, frame?, pivot?}] (mm and radians, as view.save takes a camera), \
              the design's named views in the order of their last save: view.save over a name moves that view to the end",
         ),
     CommandSpec::new("view.apply", "Restore Named View", crate::checked!("view.apply", view_apply))
@@ -167,7 +185,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&VIEW_APPLY_CONTRACT)
         .output(output_schema_for::<CameraReply>)
         .params(
-        "view?: front|back|top|bottom|left|right|iso|home (frames the model; these names come first, in any letter case, so a saved view of the same name is not reached) | a named view's name; or camera?: {target: [x,y,z], yaw, pitch, distance, fov?, roll?} (radians, mm, about the frame the camera is in: the design's own FRONT and TOP when it has them, else its up axis; yaw: heading of the line of sight, 0 along +Y (Front), π/2 along +X (Left), π (Back), −π/2 (Right); pitch: the eye's elevation, within ±π/2, π/2 = Top; roll defaults to 0, turns the picture clockwise, must be finite and is clamped to ±π; frame? is the design frame the angles are in, {front, top} or null for none (ui.camera and the view commands always give it, so a camera given back shows the view it was captured at; missing: the design's current frame; anything else is refused); the View angles readout shows these in degrees; up is refused: the up axis comes from the design settings) → camera. The viewport (and the MCP screenshot) moves there. View state: not saved, not an undo step",
+        "view?: front|back|top|bottom|left|right|iso|home (frames the model; these names come first, in any letter case, so a saved view of the same name is not reached) | a named view's name; or camera?: {target: [x,y,z], yaw, pitch, distance, fov?, roll?} (radians, mm, about the frame the camera is in: the design's own FRONT and TOP when it has them, else its up axis; yaw: heading of the line of sight, 0 along +Y (Front), π/2 along +X (Left), π (Back), −π/2 (Right); pitch: the eye's elevation, within ±π/2, π/2 = Top; roll defaults to 0, turns the picture clockwise, must be finite and is clamped to ±π; frame? is the design frame the angles are in, {front, top} or null for none (ui.camera and the view commands always give it, so a camera given back shows the view it was captured at; missing: the design's current frame; anything else is refused); the View angles readout shows these in degrees; up is refused: the up axis comes from the design settings) → camera. The viewport (and the MCP screenshot) moves there, and a named view saved with a pivot places that pivot again. View state: not saved, not an undo step",
     ),
     CommandSpec::new("view.frame", "Set View Orientation", crate::checked!("view.frame", view_frame))
         .icon("camera")
@@ -2805,7 +2823,15 @@ pub(crate) fn saved_view_form(c: &Value) -> std::result::Result<solidcraft_doc::
     if values.iter().any(|x| x.abs() > solidcraft_doc::format::MAX_REAL) {
         return Err("the camera's values must be within ±1e9".into());
     }
+    if v.pivot.is_some_and(|at| !savable(at)) {
+        return Err("the camera's `pivot` must be [x, y, z] within ±1e9".into());
+    }
     Ok(v)
+}
+
+/// Whether a design file may hold the point: finite and within its largest number.
+fn savable(at: cad_values::Vec3) -> bool {
+    [at.x, at.y, at.z].iter().all(|x| x.is_finite() && x.abs() <= solidcraft_doc::format::MAX_REAL)
 }
 
 /// The camera `view.apply` turns to for a `camera` it is given, as the handler reads it (and
@@ -2871,6 +2897,7 @@ fn view_save(s: &mut Session, p: &Value) -> Result<Value> {
     if !has_frame(c) {
         v.frame = s.doc.view_frame;
     }
+    v.pivot = v.pivot.or(s.pivot);
     let n = s.doc.named_views.len();
     v.name = match str_(p, "name").map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) if n.chars().count() <= 128 => n.to_string(),
@@ -2900,7 +2927,8 @@ fn view_set_home(s: &mut Session, p: &Value) -> Result<Value> {
     if !usable_camera(&camera_of(&v)) {
         return Err(bad(cmd, "the camera's field of view must be 0 or more"));
     }
-    s.doc_mut().home_view = Some(solidcraft_doc::NamedView { name: String::new(), ..v });
+    // Home is a camera only: the pivot stays where it is when the view goes Home.
+    s.doc_mut().home_view = Some(solidcraft_doc::NamedView { name: String::new(), pivot: None, ..v });
     reply(cmd, ViewHome { home: s.doc.home_view.clone(), param_warnings: Vec::new() })
 }
 
@@ -2915,6 +2943,30 @@ fn has_home_view(s: &Session) -> std::result::Result<(), String> {
 fn view_reset_home(s: &mut Session, _p: &Value) -> Result<Value> {
     s.doc_mut().home_view = None;
     reply("view.reset_home", ViewHome { home: None, param_warnings: Vec::new() })
+}
+
+fn view_set_pivot(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "view.set_pivot";
+    let at = req_vec3(cmd, p, "at")?;
+    // A saved view keeps the pivot, so it stays within what a design file may hold.
+    if !savable(at) {
+        return Err(bad(cmd, "`at` must be within ±1e9"));
+    }
+    s.pivot = Some(at);
+    reply(cmd, ViewPivot { pivot: Some([at.x, at.y, at.z]), param_warnings: Vec::new() })
+}
+
+/// `view.reset_pivot` has something to remove only while a pivot is placed.
+fn has_pivot(s: &Session) -> std::result::Result<(), String> {
+    match s.pivot {
+        Some(_) => Ok(()),
+        None => Err("no pivot is placed: place one with Set Pivot".into()),
+    }
+}
+
+fn view_reset_pivot(s: &mut Session, _p: &Value) -> Result<Value> {
+    s.pivot = None;
+    reply("view.reset_pivot", ViewPivot { pivot: None, param_warnings: Vec::new() })
 }
 
 /// Most a plane's drawn rectangle reaches from its origin, mm.
@@ -3000,6 +3052,8 @@ fn view_frame(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn view_apply(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "view.apply";
+    // The pivot a named view was saved with; a view saved without one leaves the pivot as it is.
+    let mut pivot = None;
     let cam = match (str_(p, "view"), p.get("camera")) {
         (Some(_), Some(_)) => return Err(bad(cmd, "give `view` or `camera`, not both")),
         (None, None) => return Err(bad(cmd, "`view` (a name) or `camera` is required")),
@@ -3020,13 +3074,11 @@ fn view_apply(s: &mut Session, p: &Value) -> Result<Value> {
                     c.fit(&solidcraft_render::view_bounds(&crate::view::bounds(s)?));
                     c
                 }
-                None => s
-                    .doc
-                    .named_views
-                    .iter()
-                    .find(|v| v.name == name)
-                    .map(|v| camera_of(v).in_frame(s.doc.view_frame))
-                    .ok_or_else(|| bad(cmd, format!("no named view `{name}`")))?,
+                None => {
+                    let saved = s.doc.named_views.iter().find(|v| v.name == name).ok_or_else(|| bad(cmd, format!("no named view `{name}`")))?;
+                    pivot = saved.pivot;
+                    camera_of(saved).in_frame(s.doc.view_frame)
+                }
             },
         },
     };
@@ -3034,6 +3086,7 @@ fn view_apply(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, camera_problem(&cam)));
     }
     s.camera = Some(cam);
+    s.pivot = pivot.or(s.pivot);
     reply(cmd, CameraReply { camera: cam, param_warnings: Vec::new() })
 }
 
@@ -7084,6 +7137,53 @@ mod tests {
         assert!(crate::view::home_view(&s).is_some(), "reset is one undo step");
         run(&mut s, "edit.undo", json!({}));
         assert!(s.doc.home_view.is_none(), "set is one undo step");
+    }
+
+    /// The pivot (#18124) is placed and removed without an undo step, a named view keeps the one
+    /// placed when it was saved, and restoring the view places it again, in a reopened design too.
+    /// A view saved without one, a standard view and Home leave the pivot as it is.
+    #[test]
+    fn a_named_view_keeps_the_pivot_placed_when_it_was_saved() {
+        use cad_values::Vec3;
+        let mut s = Session::default();
+        let camera = json!({"target": [0, 0, 0], "yaw": 0.25, "pitch": 0.3, "distance": 150});
+        assert!(crate::find_command("view.reset_pivot").unwrap().allowed(&s).is_err(), "nothing to remove yet");
+        run(&mut s, "view.save", json!({"name": "Plain", "camera": camera}));
+        assert!(!serde_json::to_string(&s.doc.named_views).unwrap().contains("pivot"), "a view without a pivot saves as it did");
+
+        let steps = s.undo.len();
+        let set = run(&mut s, "view.set_pivot", json!({"at": [40, 0, 12.5]}));
+        assert_eq!(set["pivot"], json!([40.0, 0.0, 12.5]));
+        assert_eq!((s.pivot, s.undo.len()), (Some(Vec3::new(40.0, 0.0, 12.5)), steps), "view state, not an undo step");
+        run(&mut s, "view.save", json!({"name": "Hinge", "camera": camera}));
+        run(&mut s, "view.set_home", json!({"camera": camera}));
+        assert!(s.doc.home_view.as_ref().is_some_and(|home| home.pivot.is_none()), "Home is a camera only");
+
+        assert_eq!(run(&mut s, "view.reset_pivot", json!({}))["pivot"], json!(null));
+        assert_eq!(s.pivot, None);
+        let reopened = serde_json::from_str::<solidcraft_doc::Document>(&serde_json::to_string(&*s.doc).unwrap()).unwrap();
+        let mut restored = Session::new(reopened);
+        run(&mut restored, "view.apply", json!({"view": "Plain"}));
+        assert_eq!(restored.pivot, None);
+        run(&mut restored, "view.apply", json!({"view": "Hinge"}));
+        assert_eq!(restored.pivot, Some(Vec3::new(40.0, 0.0, 12.5)));
+        for view in ["Plain", "front", "home"] {
+            run(&mut restored, "view.apply", json!({"view": view}));
+            assert_eq!(restored.pivot, Some(Vec3::new(40.0, 0.0, 12.5)), "{view} has no pivot to place");
+        }
+
+        // A view given back as `view.list` gave it keeps its own pivot, whatever is placed now.
+        let listed = run(&mut restored, "view.list", json!({}))["views"].as_array().unwrap().iter().find(|v| v["name"] == "Hinge").cloned().unwrap();
+        run(&mut restored, "view.set_pivot", json!({"at": [1, 2, 3]}));
+        run(&mut restored, "view.save", json!({"name": "Copy", "camera": listed}));
+        assert_eq!(restored.doc.named_views.last().and_then(|v| v.pivot), Some(Vec3::new(40.0, 0.0, 12.5)));
+
+        for p in [json!({}), json!({"at": null}), json!({"at": [1, 2]}), json!({"at": [0, 0, 1e300]}), json!({"at": "x"})] {
+            assert!(restored.execute("view.set_pivot", &p).is_err(), "{p}");
+        }
+        assert_eq!(restored.pivot, Some(Vec3::new(1.0, 2.0, 3.0)), "a refused place leaves the pivot where it was");
+        let far = json!({"name": "Far", "camera": {"target": [0, 0, 0], "yaw": 0, "pitch": 0, "distance": 100, "pivot": [1e12, 0, 0]}});
+        assert!(restored.execute("view.save", &far).is_err(), "a pivot no design file could hold");
     }
 
     #[test]

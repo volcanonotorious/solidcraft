@@ -1998,6 +1998,10 @@ pub struct Session {
     /// moves its viewport there and takes it; headless renders keep using it until a standard
     /// view is chosen.
     pub camera: Option<solidcraft_viewport::Camera>,
+    /// The point `view.set_pivot` placed, in world mm: what Rotate, Scale and Free Move turn and
+    /// scale about while no pivot of their own is given (#18124). View state: not saved with the
+    /// design and not an undo step, but `view.save` keeps it with the view it saves.
+    pub pivot: Option<cad_values::Vec3>,
     /// The explicit render camera set by `render.camera.set`, `render.camera.fit`, or
     /// `render.settings.apply`, retained after the desktop viewport consumes `camera`.
     pub render_camera: Option<solidcraft_viewport::Camera>,
@@ -2971,6 +2975,7 @@ impl Session {
             opened_import: None,
             visibility,
             camera: None,
+            pivot: None,
             render_camera: None,
             render_viewport: None,
             render_jobs: Default::default(),
@@ -6933,6 +6938,7 @@ impl Session {
             replacements: 0,
             visibility: self.visibility.clone(),
             camera: self.camera,
+            pivot: self.pivot,
             render_camera: self.render_camera,
             render_viewport: self.render_viewport.clone(),
             render_jobs: self.render_jobs.scratch(),
@@ -7216,6 +7222,7 @@ impl Session {
             replacements: 0,
             visibility: Default::default(),
             camera: None,
+            pivot: None,
             render_camera: None,
             render_viewport: None,
             render_jobs: Default::default(),

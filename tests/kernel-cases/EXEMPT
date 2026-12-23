@@ -892,6 +892,7 @@ view.render_live                  live-image pause state only: crates/ui-egui/sr
 view.render_select                the view: camera, layout, display
 view.render_stage                 the view: camera, layout, display
 view.reset_home                   the view: crates/engine/src/cmd/browser.rs and crates/ui-egui/src/view_gizmo.rs
+view.reset_pivot                  the view: the placed pivot, no geometry (crates/engine/src/cmd/browser.rs tests)
 view.review                       the view: crates/ui-egui/src/review_pins_tests.rs
 view.ribbon_tabs_only             the view: camera, layout, display
 view.right                        the view: camera, layout, display
@@ -899,6 +900,7 @@ view.save                         the view: camera, layout, display
 view.scale_bar                    display-only preference: crates/engine/src/cmd/view_navigation.rs and crates/ui-egui/src/scale_bar.rs
 view.set_compass                  per-view UI visibility, no geometry
 view.set_home                     the view: crates/engine/src/cmd/browser.rs and crates/ui-egui/src/view_gizmo.rs
+view.set_pivot                    the view: the placed pivot, no geometry (crates/engine/src/cmd/browser.rs tests)
 view.shots_strip                  the view: camera, layout, display
 view.spin                         the view: camera, layout, display
 view.status_details               the view: camera, layout, display

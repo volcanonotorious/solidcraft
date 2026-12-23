@@ -1,0 +1,17 @@
+[
+  {"note": "Set Pivot on the corner (40, 30, 10), then Move's Z ring turned 90 degrees swings the box about that corner"},
+  {"call": "engine.execute", "params": {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 10}}},
+  {"call": "ui.view", "params": {"view": "iso"}},
+  {"start": "view.set_pivot"},
+  {"call": "ui.view", "params": {"view": "fit"}},
+  {"click": {"world": [40, 30, 10]}},
+  {"key": "Enter"},
+  {"expect": {"errors": 0, "dialog": null}},
+  {"shot": "set_pivot_placed"},
+  {"start": "solid.move"},
+  {"click": {"world": [10, 10, 10]}},
+  {"drag": [{"gizmo": "rz", "turn": 200}, {"gizmo": "rz", "turn": 290}], "steps": 12},
+  {"key": "Enter"},
+  {"expect": {"errors": 0, "dialog": null, "bbox": {"body": "Body1", "min": [40, -10, 0], "max": [70, 30, 10]}}},
+  {"shot": "set_pivot_turned"}
+]

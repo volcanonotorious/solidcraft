@@ -672,6 +672,7 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, p: Pos2) -> bool {
     // Test its geometry before navigation, including the first frame entering a handle.
     crate::joint_handles::owns_pointer(app, proj, p)
         || app.dialog.as_ref().and_then(|d| crate::dialogs_move::triad(app, d)).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p))
+        || app.dialog.as_ref().and_then(|d| crate::placed_pivot::triad(app, d)).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p))
         || app.dialog.as_ref().and_then(|d| crate::dialogs::section_triad(app, d)).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p))
         || app.dialog.as_ref().and_then(|d| crate::tspline_edit::triad(app, d)).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p))
         || app
@@ -782,6 +783,20 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
         app.dialog = Some(d);
         return;
     }
+    // Set Pivot: the triad is the pivot; dragging it sets Pivot X, Y and Z.
+    if matches!(d.kind, Kind::SetPivot(_)) {
+        let id = egui::Id::unique("sc_set_pivot_triad");
+        if let Some(t) = crate::placed_pivot::triad(app, &d)
+            && let Some(mut g) = crate::gizmo::show_with_snap(ui, painter, proj, id, &t, crate::snap_to::step(app, grid_ctx))
+        {
+            if let Some(held) = crate::gizmo::held_at(ui, id) {
+                crate::snap_to::follow(app, painter, proj, &mut g, held, |_| Vec::new());
+            }
+            crate::placed_pivot::drag(app, &mut d, g, grid_ctx);
+        }
+        app.dialog = Some(d);
+        return;
+    }
     // Move: the triad at the pivot; dragging it sets the distances and angles. Its value box
     // sits beside it and reads the move's main value, so a drag shows its number and typing
     // one sets it. The triad is the manipulator here, so the box comes without the drag arrow
@@ -793,7 +808,10 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
         let (mut dragged, mut released) = (false, false);
         let triad_id = egui::Id::unique("sc_move_triad");
         if let Some(t) = crate::dialogs_move::triad(app, &d) {
-            if let Some(g) = crate::gizmo::show(ui, painter, proj, triad_id, &t, snap_step(app.cam.half_height(), grid_ctx)) {
+            if let Some(mut g) = crate::gizmo::show_with_snap(ui, painter, proj, triad_id, &t, crate::snap_to::step(app, grid_ctx)) {
+                if let Some(held) = crate::gizmo::held_at(ui, triad_id) {
+                    crate::snap_to::follow(app, painter, proj, &mut g, held, |app| crate::dialogs_move::bodies_of(app, &d));
+                }
                 dragged = crate::dialogs_move::handle_value_field(&d, g.handle).is_some();
                 released = dragged && g.done;
                 crate::dialogs_move::drag(app, &mut d, g, grid_ctx);

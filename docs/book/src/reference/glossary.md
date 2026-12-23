@@ -1049,6 +1049,17 @@ design, which then keeps a copy of its own. It is an app setting, not part of a 
 - **Elsewhere:** rule library, sheet metal style library.
 - **For translators:** "personal" as in the user's own, not private or confidential.
 
+### pivot
+
+A point placed in the view that a turn or a scale leaves where it is.
+
+- **In SolidCraft:** **Set Pivot** (`view.set_pivot`) and **Clear Pivot** (`view.reset_pivot`);
+  **Use pivot** in **Move/Copy** and **Scale**; the `pivot` of a named view. The **Pivot** pick of
+  one move or face turn is the same idea for that one operation.
+- **Don't use:** cursor, origin (the design's own zero point).
+- **Elsewhere:** 3D cursor.
+- **For translators:** the fixed point of a turn, not a hinge joint.
+
 ### pose (of a flexible occurrence)
 
 The arrangement of the components inside one flexible occurrence of a linked subassembly.

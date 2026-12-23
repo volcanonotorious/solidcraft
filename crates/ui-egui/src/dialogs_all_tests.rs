@@ -1593,6 +1593,39 @@ fn scale_about_a_base_point_or_the_bodies_centre() {
     assert!((b.min.z - 0.0).abs() < 1e-6 && (b.max.z - 20.0).abs() < 1e-6, "the bottom end stays: {b:?}");
 }
 
+/// #18124: with a pivot placed, a Scale with no base point of its own grows the bodies about it;
+/// a picked base point comes first, and Use Pivot unticked goes back to the bodies' centre.
+#[test]
+fn scale_grows_about_the_placed_pivot() {
+    let near = |a: Vec3, b: Vec3| (a - b).len() < 1e-6;
+    // The box spans (10,0,0)..(20,10,10), the pivot is at (0,0,10).
+    for (base, use_pivot, min, max) in [
+        (false, true, Vec3::new(20.0, 0.0, -10.0), Vec3::new(40.0, 20.0, 10.0)),
+        (true, true, Vec3::new(10.0, 0.0, 0.0), Vec3::new(30.0, 20.0, 20.0)),
+        (false, false, Vec3::new(5.0, -5.0, -5.0), Vec3::new(25.0, 15.0, 15.0)),
+    ] {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [10, 0, 0]})).unwrap();
+        h.app.run("view.set_pivot", json!({"at": [0, 0, 10]})).unwrap();
+        let body = h.app.session.model.state().bodies[0].name.clone();
+        let mut d = Dialog::for_command(&h.app, "solid.scale").unwrap();
+        d.inputs[0].items = vec![Sel::Body { name: body.clone() }];
+        if base {
+            d.inputs[1].items = vec![Sel::Vertex { body, point: Vec3::new(10.0, 0.0, 0.0) }];
+        }
+        if !use_pivot {
+            d.extra.insert("use_pivot".into(), json!(false));
+        }
+        let Kind::Scale { factor, .. } = &mut d.kind else { panic!("not the Scale dialog") };
+        *factor = "2".into();
+        for (command, params) in apply_commands(&h.app, &d).unwrap() {
+            h.app.run(&command, params).unwrap();
+        }
+        let b = h.app.session.model.state().bodies[0].mesh().bounds();
+        assert!(near(b.min, min) && near(b.max, max), "base point {base}, Use Pivot {use_pivot}: {b:?}");
+    }
+}
+
 /// What a Scale grows its bodies about follows the features before it: the bodies' centre and a
 /// picked vertex are found again when an earlier parameter changes, not kept as old coordinates.
 #[test]

@@ -82,10 +82,27 @@ macro_rules! tools_preferences {
             placement_handles: bool = false, PAGE_TOOLS => check_tr("ui.placement_handles");
             /// Reuse a command's safe values and options after it succeeds, until the app closes. Off by default: each dialog opens with its usual defaults.
             remember_dialog_values: bool = false, PAGE_TOOLS => check_id_help("prefs.remember_dialog_values", "prefs.remember_dialog_values.help");
+            /// Snap To (`snap_to`, #18124): what a pick or a drag snaps to while something is placed in 3D.
+            /// These start as the tools always worked and are switched in the tool's options, never in
+            /// Preferences; remembered between uses. The centres of round edges.
+            snap_centres: bool = true, PAGE_TOOLS;
+            /// Snap To: corners, and the ends of edges and curves.
+            snap_corners: bool = true, PAGE_TOOLS;
+            /// Snap To: the centres of faces.
+            snap_face_centres: bool = true, PAGE_TOOLS;
+            /// Snap To: a triad's drag moves in even steps.
+            snap_increments: bool = true, PAGE_TOOLS;
+            /// Snap To: the middles of edges and lines.
+            snap_middles: bool = true, PAGE_TOOLS;
             /// Snap points (#5912): wherever a point is picked (Move, Align and Measure so far, #5881),
             /// hovering an edge, face or sketch curve shows its centre, middle and end points to snap to. On by default; off, a pick takes only
             /// what is under the pointer, as before.
             snap_points: bool = true, PAGE_TOOLS => check_id_help("settings.snap_points", "settings.snap_points_tip");
+            /// Snap To: the step of `snap_increments`, any length expression; blank (the default) is the
+            /// step of the grid on screen.
+            snap_step: String = String::new(), PAGE_TOOLS;
+            /// Snap To: a triad's drag lands on the points above. Off (the default): it moves in steps only.
+            snap_while_dragging: bool = false, PAGE_TOOLS;
         }
     };
 }
