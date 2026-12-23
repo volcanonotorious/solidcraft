@@ -1049,14 +1049,16 @@ fn a_pattern_of_a_copy_that_cuts_leaves_the_copied_body_too() {
 }
 
 #[test]
-fn a_pattern_of_a_copy_with_no_other_body_to_join_adds_bodies() {
+fn a_pattern_of_a_copy_that_joins_leaves_the_copied_body_too() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [5, 40, -10], "body_name": "Pin"}));
     run(&mut s, "solid.move", json!({"bodies": ["Pin"], "copy": true, "translate": [20, 0, 0], "operation": "join"}));
-    // The second copy, 20 mm back, lands right where the pin itself stands and does not join it.
+    // The second copy, 20 mm back, lands right where the pin itself stands. It joins the first copy,
+    // as pieces that touch nothing stay one body, and not the pin.
     run(&mut s, "solid.pattern.rectangular", json!({"features": ["Move1"], "dir1": [-1, 0, 0], "count1": 2, "spacing1": 20}));
-    let made: Vec<f64> = volumes(&s).into_iter().map(|(_, v)| v).collect();
-    assert_eq!(made, [3000.0; 3]);
+    let mut made = volumes(&s);
+    assert_eq!(made.remove("Pin"), Some(3000.0));
+    assert_eq!(made.into_values().collect::<Vec<_>>(), [6000.0]);
 }
 
 #[test]
