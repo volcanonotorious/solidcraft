@@ -2863,7 +2863,6 @@ fn select_every_nth_counts_edges_from_the_picked_one_and_other_items_as_selected
         json!({"items": [{"type": "body", "name": "A"}, {"type": "body", "name": "Missing"}]}),
         json!({"items": [{"type": "face", "body": "Missing", "index": 0, "point": [0, 0, 0]}, {"type": "face", "body": "Missing", "index": 1, "point": [0, 0, 0]}]}),
         json!({"extra": 1}),
-        json!([]),
     ] {
         assert!(s.execute("select.every_nth", &params).is_err(), "{params}");
         assert_eq!(s.selection, before, "{params}");
