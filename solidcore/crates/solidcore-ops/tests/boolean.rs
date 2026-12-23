@@ -16081,6 +16081,67 @@ fn a_union_whose_face_loops_would_touch_is_refused_not_returned_invalid() {
     }
 }
 
+/// A wedge, its section the right triangle of legs 100, with a pocket whose top rim lies on the
+/// slope, split across that rim at x = 9 (issue 36418). The pocket's walls touch the slope along
+/// the rim alone. The rim is also the edge nearest the corner from which the ray that looks for
+/// the outside is aimed: the ray hit it and took the pocket's walls for what it meets first,
+/// though the slope lies between, and each piece was refused with its regions exchanged. With the
+/// pocket closed, the cut face's outline and the pocket's were left two loops with a vertex in
+/// common, which no valid face has. The section is 5000 and the pocket's 30 by its height, whole
+/// numbers all through.
+#[test]
+fn a_split_through_a_pocket_that_touches_a_slope_builds_both_halves() {
+    all_fixes();
+    let volume = |b: &Body| {
+        let check = b.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "{}", check.text);
+        b.volume(1e-10).unwrap()
+    };
+    for (bottom, height) in [(0.0, 50.0), (20.0, 30.0)] {
+        for (corner, size) in [
+            // the piece of x < 9, then that of x > 9
+            ([-20.0, -20.0, -20.0], [29.0, 160.0, 160.0]),
+            ([9.0, -20.0, -20.0], [40.0, 160.0, 160.0]),
+        ] {
+            let section = [[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]];
+            let lines: Vec<Curve> = (0..3)
+                .map(|i| {
+                    let at = |[y, z]: [f64; 2]| [0.0, y, z];
+                    Curve::Line {
+                        start: at(section[i]),
+                        end: at(section[(i + 1) % 3]),
+                    }
+                })
+                .collect();
+            let along = [1.0, 0.0, 0.0];
+            let wedge = extrude(&lines, along, 20.0, 0.0, DraftCorner::default(), true).unwrap();
+            // an open pocket's tool runs out below the wedge
+            let below = if bottom == 0.0 { 1.0 } else { 0.0 };
+            let pocket =
+                make_box([1.0, 20.0, bottom - below], [18.0, 30.0, height + below]).unwrap();
+            let part = boolean(wedge, pocket, BooleanOp::Subtract)
+                .unwrap()
+                .unwrap();
+            let want = 5000.0 * 20.0 - 30.0 * height * 18.0;
+            assert!((volume(&part) - want).abs() < 1e-6);
+            let half = make_box(corner, size).unwrap();
+            let half = boolean(part, half, BooleanOp::Intersect).unwrap().unwrap();
+            // the lengths of the piece and of its share of the pocket
+            let (length, cut) = if corner[0] < 0.0 {
+                (9.0, 8.0)
+            } else {
+                (11.0, 10.0)
+            };
+            let want = 5000.0 * length - 30.0 * height * cut;
+            let got = volume(&half);
+            assert!(
+                (got - want).abs() < 1e-6,
+                "{bottom} {length}: {got} against {want}"
+            );
+        }
+    }
+}
+
 /// Two equal balls of radius 5, the second moved 3e-5 along y (#33616): their union is
 /// 2V − lens, their common part the lens π(4r + d)(2r − d)²/12, and each less the other the
 /// crescent V − lens, about 2.4e-3. The circle they meet in runs within the tolerance of both
