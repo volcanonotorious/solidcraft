@@ -73,7 +73,7 @@ pub(crate) fn is_face_snap(s: &solidcraft_engine::Session, face: &Sel, pick: &Se
 /// Whether the active dialog input takes snap points (Move, Align, Measure, joints).
 /// Not a joint origin's while the selection filter leaves Vertices out: its points could not be
 /// picked (#18255).
-fn input_takes(app: &SolveApp) -> bool {
+pub(crate) fn input_takes(app: &SolveApp) -> bool {
     let Some(d) = app.dialog.as_ref() else { return false };
     let joint = crate::dialogs_assembly::takes_snaps(d);
     d.active_input().is_some_and(|i| i.accept & crate::selection::SNAP_POINTS != 0) && !(joint && app.ui.pick_off.iter().any(|x| x == "vertices"))
@@ -419,15 +419,42 @@ pub fn hits(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<(f32, Hit, SnapKind)>
     v
 }
 
+/// Wake the points of the item `hit` is on, for a lock on that item (`snap_lock`): the woken points
+/// stay when they already hold the item's (a face's, on one of its edges).
+pub(crate) fn wake(app: &mut SolveApp, hit: &Hit) {
+    let Some(item) = item_of(app, hit).filter(|_| wanted(app) && pivot_face(app).is_none()) else { return };
+    let (points, rims) = offered(app, &item);
+    let awake = |p: &SnapPoint| app.viewport.woken.points.iter().any(|w| same_place(w.at, p.at));
+    if points.iter().all(awake) {
+        return;
+    }
+    remember(app, &item, &points);
+    app.viewport.woken = Woken { item: Some(item), face: None, points, kept_over: None, rims, revision: app.session.revision };
+}
+
+/// The woken point within reach of `pos` that belongs to the item `hit` is on.
+pub(crate) fn point_of(app: &SolveApp, proj: &Proj, pos: Pos2, hit: &Hit) -> Option<Hit> {
+    let own = offered(app, &item_of(app, hit)?).0;
+    let is_own = |h: &Hit| matches!(h, Hit::Vertex { point, .. } if shown(app).iter().any(|(at, p)| at == point && own.iter().any(|o| same_place(o.at, p.at))));
+    hits(app, proj, pos).into_iter().map(|(_, h, _)| h).find(is_own)
+}
+
+/// Whether two snap points are at one place.
+fn same_place(a: Vec3, b: Vec3) -> bool {
+    a.dist(b) <= 1e-6 * (1.0 + a.len())
+}
+
 /// Draw the woken points: a ring with a cross for a centre, a ring with a dot for a face's
 /// centre, a triangle for a middle, a square for an end. Vertices draw as vertices already.
 pub fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
     if !usable(app) {
         return;
     }
+    // A locked item's corners can be picked behind what covers them, so they show as ends do.
+    let locked = crate::snap_lock::holds(app);
     for (at, p) in shown(app) {
         if let Some(c) = proj.to_screen(at) {
-            glyph(painter, c, p.kind);
+            glyph(painter, c, if locked && p.kind == SnapKind::Vertex { SnapKind::End } else { p.kind });
         }
     }
 }

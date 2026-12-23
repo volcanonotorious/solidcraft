@@ -900,6 +900,7 @@ view.scale_bar                    display-only preference: crates/engine/src/cmd
 view.set_compass                  per-view UI visibility, no geometry
 view.set_home                     the view: crates/engine/src/cmd/browser.rs and crates/ui-egui/src/view_gizmo.rs
 view.shots_strip                  the view: camera, layout, display
+view.snap_lock                    the view: which target a pick snaps to: crates/ui-egui/src/snap_lock.rs
 view.spin                         the view: camera, layout, display
 view.status_details               the view: camera, layout, display
 view.status_items                 the view: camera, layout, display

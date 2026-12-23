@@ -207,6 +207,11 @@ fn snap_under(app: &SolveApp, body: &str, index: usize, point: Vec3) -> (Arc<Vec
     (snaps, on)
 }
 
+/// Whether a pick at `point` on the face is on one of the snaps a hole takes there.
+pub(crate) fn on_snap(app: &SolveApp, body: &str, index: usize, point: Vec3) -> bool {
+    snapping(app) && snap_under(app, body, index, point).1.is_some()
+}
+
 /// The holes placed so far: the index of each one's face place, and where it is. A round face
 /// split at its seam is picked as both halves, the one picked first where the hole goes.
 pub(crate) fn places(s: &Session, d: &Dialog) -> Vec<(usize, Vec3)> {

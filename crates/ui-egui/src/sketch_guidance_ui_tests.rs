@@ -917,3 +917,213 @@ fn finishing_the_sketch_closes_its_offset_dialog() {
         assert!(h.app.dialog.is_none(), "{finish:?}: the Offset dialog closed with the sketch");
     }
 }
+
+/// A sketch with a level line from (0, 0) to (40, 0), a short one just above its right half and a
+/// circle, seen from the top, with the Line tool out.
+fn crowded_sketch() -> Harness {
+    let mut h = Harness::new();
+    h.app.preferences.look_at_anim = false;
+    h.app.home.open = false;
+    h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+    h.app.run("sketch.line", json!({"points":[[0,0],[40,0]]})).unwrap();
+    h.app.run("sketch.line", json!({"points":[[24,2],[36,2]]})).unwrap();
+    h.app.run("sketch.circle.center", json!({"center":[-20,20],"diameter":20})).unwrap();
+    step(&mut h, json!({"call":"ui.view","params":{"view":"top"}}));
+    step(&mut h, json!({"call":"ui.camera","params":{"target":[0,10,0],"distance":150}}));
+    h.app.start("sketch.line");
+    h.settle();
+    h
+}
+
+fn hold_lock(h: &mut Harness, pressed: bool) {
+    step(h, json!({"key":"F4","pressed":pressed}));
+}
+
+/// Where the tool's next point is, and what it snapped to, with the pointer at `at`.
+fn hover_at(h: &mut Harness, at: [f64; 2]) -> (Vec2, Option<String>) {
+    step(h, json!({"move":{"sketch":at}}));
+    h.app.tool.as_ref().unwrap().hover.clone().unwrap()
+}
+
+/// Lock Snap Target held on a line keeps the point on that line: it slides along it past a
+/// neighbour that would otherwise take the snap, and lets go with the key.
+#[test]
+fn a_held_lock_key_slides_a_sketch_point_along_the_curve_it_is_on() {
+    let mut h = crowded_sketch();
+    let curves = |h: &Harness| {
+        let st = crate::open_meshing::session_world(&h.app.session);
+        st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch.curves.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+    };
+    let ids = curves(&h);
+    let (_, on) = hover_at(&mut h, [10.0, 0.2]);
+    assert!(on.as_ref().is_some_and(|a| a.starts_with(&format!("on:{}:", ids[0]))), "{on:?}");
+    hold_lock(&mut h, true);
+    let (at, on) = hover_at(&mut h, [27.0, 2.0]);
+    assert!(at.dist(Vec2::new(27.0, 0.0)) < 0.2 && at.y.abs() < 1e-9, "still on the long line: {at:?}");
+    assert!(on.as_ref().is_some_and(|a| a.starts_with(&format!("on:{}:", ids[0]))), "{on:?}");
+    assert_eq!(crate::sketch_tools::current_snap_labels(), ["On"]);
+    // Past the line's end the point is its end point.
+    let (at, on) = hover_at(&mut h, [55.0, 6.0]);
+    assert!(at.dist(Vec2::new(40.0, 0.0)) < 1e-9, "{at:?}");
+    assert!(on.as_ref().is_some_and(|a| !a.starts_with("on:")), "the end point itself: {on:?}");
+    hold_lock(&mut h, false);
+    let (_, on) = hover_at(&mut h, [27.0, 2.0]);
+    assert!(on.as_ref().is_some_and(|a| a.starts_with(&format!("on:{}:", ids[1]))), "the neighbour once let go: {on:?}");
+    assert!(!crate::sketch_tools::snap_lock::locked());
+}
+
+/// A locked curve ends where it ends: past an arc's end the point is the nearer end, not on the
+/// rest of its circle.
+#[test]
+fn a_locked_arc_stops_at_its_ends() {
+    let mut h = crowded_sketch();
+    // A quarter of the circle of radius 10 about (0, 30), from (10, 30) to (0, 40).
+    h.app.run("sketch.arc.center_point", json!({"center":[0,30],"start":[10,30],"end":[0,40]})).unwrap();
+    h.app.start("sketch.line");
+    h.settle();
+    let on_arc = Vec2::new(0.0, 30.0) + Vec2::from_angle(0.6) * 10.0;
+    let (_, on) = hover_at(&mut h, [on_arc.x, on_arc.y]);
+    assert!(on.as_ref().is_some_and(|a| a.starts_with("on:")), "{on:?}");
+    hold_lock(&mut h, true);
+    for (to, at) in [([12.0, 22.0], [10.0, 30.0]), ([-9.0, 38.0], [0.0, 40.0])] {
+        let (end, _) = hover_at(&mut h, to);
+        assert!(end.dist(Vec2::new(at[0], at[1])) < 1e-6, "{to:?}: {end:?}");
+    }
+    let (between, _) = hover_at(&mut h, [15.0, 45.0]);
+    assert!(between.dist(Vec2::new(0.0, 30.0) + Vec2::new(1.0, 1.0).normalized().unwrap() * 10.0) < 0.2, "{between:?}");
+}
+
+/// Held on a point (an end, a midpoint, a centre) the lock keeps exactly that point, and a click
+/// far from it places it there.
+#[test]
+fn a_held_lock_key_places_the_point_it_was_pressed_on() {
+    for (over, at) in [([0.1, 0.1], [0.0, 0.0]), ([20.1, 0.1], [20.0, 0.0]), ([-19.9, 20.1], [-20.0, 20.0])] {
+        let mut h = crowded_sketch();
+        let (before, arg) = hover_at(&mut h, over);
+        let at = Vec2::new(at[0], at[1]);
+        assert!(before.dist(at) < 1e-9 && arg.is_some(), "{before:?} {arg:?}");
+        hold_lock(&mut h, true);
+        let (locked, same) = hover_at(&mut h, [30.0, 2.0]);
+        assert!(locked.dist(at) < 1e-9, "{locked:?}");
+        assert_eq!(same, arg);
+        pick(&mut h, [-5.0, 12.0], false);
+        assert!(h.app.tool.as_ref().unwrap().pts[0].0.dist(at) < 1e-9, "{:?}", h.app.tool.as_ref().unwrap().pts);
+        hold_lock(&mut h, false);
+        let (free, _) = hover_at(&mut h, [-5.0, 12.0]);
+        assert!(free.dist(at) > 1.0, "{free:?}");
+    }
+}
+
+/// Pressed over nothing, the key waits for the first target the pointer reaches.
+#[test]
+fn a_lock_key_pressed_over_nothing_takes_the_first_target_reached() {
+    let mut h = crowded_sketch();
+    let (_, on) = hover_at(&mut h, [10.0, 30.0]);
+    assert!(on.is_none(), "{on:?}");
+    hold_lock(&mut h, true);
+    assert!(!crate::sketch_tools::snap_lock::locked());
+    hover_at(&mut h, [10.0, 0.2]);
+    let (at, _) = hover_at(&mut h, [15.0, 25.0]);
+    assert!(at.y.abs() < 1e-9 && (at.x - 15.0).abs() < 0.2, "{at:?}");
+}
+
+/// The second point of a line, held level with the first or parallel to a line, slides along that
+/// direction, and the click adds the constraint the badge shows.
+#[test]
+fn a_held_lock_key_keeps_a_lines_direction() {
+    let mut h = crowded_sketch();
+    h.app.run("sketch.line", json!({"points":[[-40,-20],[-20,-10]]})).unwrap();
+    h.app.start("sketch.line");
+    h.settle();
+    pick(&mut h, [0.0, 30.0], false);
+    let start = h.app.tool.as_ref().unwrap().pts[0].0;
+    // Level.
+    hover_at(&mut h, [15.0, start.y + 0.1]);
+    assert_eq!(crate::sketch_tools::current_snap_labels(), ["H"]);
+    hold_lock(&mut h, true);
+    let (at, _) = hover_at(&mut h, [25.0, start.y - 8.0]);
+    assert!((at.y - start.y).abs() < 1e-9 && (at.x - 25.0).abs() < 1.5, "{at:?}");
+    hold_lock(&mut h, false);
+    // Parallel to the sloping line.
+    hover_at(&mut h, [start.x + 16.0, start.y + 8.05]);
+    assert_eq!(crate::sketch_tools::current_snap_labels(), ["//"]);
+    hold_lock(&mut h, true);
+    let to = [start.x + 24.0, start.y + 4.0];
+    let (at, _) = hover_at(&mut h, to);
+    let d = at - start;
+    assert!((d.y - d.x * 0.5).abs() < 1e-9 && d.x > 15.0, "on the parallel: {at:?}");
+    let constraints = |h: &Harness| {
+        let st = crate::open_meshing::session_world(&h.app.session);
+        let sk = &st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+        sk.constraints.iter().filter(|c| matches!(c.kind, solidcraft_engine::sketch::ConstraintKind::Parallel { .. })).count()
+    };
+    assert_eq!(constraints(&h), 0);
+    pick(&mut h, to, false);
+    assert_eq!(constraints(&h), 1, "the parallel is kept");
+    // The next segment starts at another point: the old direction is not its direction, and the
+    // key takes no other until it is pressed again.
+    for to in [[-5.0, 40.0], [30.0, 25.0]] {
+        let (next, _) = hover_at(&mut h, to);
+        assert!(next.dist(Vec2::new(to[0], to[1])) < 1.5, "{next:?}");
+    }
+    assert!(!crate::sketch_tools::snap_lock::locked());
+    hold_lock(&mut h, false);
+    hover_at(&mut h, [10.0, 0.2]);
+    hold_lock(&mut h, true);
+    let (next, _) = hover_at(&mut h, [12.0, 9.0]);
+    assert!(next.y.abs() < 1e-9, "{next:?}");
+}
+
+/// Without a key to hold, the command keeps the lock on until it is run again, and the tool's end
+/// turns it off. It changes nothing in the design.
+#[test]
+fn the_lock_command_stays_on_until_run_again_or_the_tool_ends() {
+    let mut h = crowded_sketch();
+    let (doc, undo) = (h.app.session.doc.to_json(), h.app.session.undo.len());
+    hover_at(&mut h, [10.0, 0.2]);
+    h.app.start(crate::snap_lock::COMMAND);
+    h.frames(2);
+    assert!(h.app.tool.is_some(), "the tool stays out");
+    let (at, _) = hover_at(&mut h, [12.0, 25.0]);
+    assert!(at.y.abs() < 1e-9, "{at:?}");
+    h.app.run(crate::snap_lock::COMMAND, json!({})).unwrap();
+    let (at, _) = hover_at(&mut h, [12.0, 25.0]);
+    assert!(at.y > 20.0, "{at:?}");
+    h.app.run(crate::snap_lock::COMMAND, json!({"on":true})).unwrap();
+    h.frames(2);
+    assert!(crate::snap_lock::on(&h.app));
+    h.app.tool = None;
+    h.frames(2);
+    h.app.start("sketch.line");
+    h.frames(2);
+    assert!(!crate::snap_lock::on(&h.app), "a new tool starts unlocked");
+    assert_eq!(h.app.session.doc.to_json(), doc);
+    assert_eq!(h.app.session.undo.len(), undo);
+}
+
+/// The key is the user's: another one locks once bound, also when Shift was down first, and a key
+/// that types stays with the value box that has the keyboard.
+#[test]
+fn the_lock_key_can_be_rebound_and_leaves_typing_alone() {
+    let mut h = crowded_sketch();
+    let command = crate::snap_lock::COMMAND;
+    assert_eq!(crate::keymap::keys(&h.app, command), ["F4"]);
+    let bind = h.call("ui.shortcut", json!({"command":command,"key":"K"}));
+    assert_eq!(bind["ok"], true, "{bind}");
+    hold_lock(&mut h, true);
+    assert!(!crate::snap_lock::on(&h.app), "F4 no longer locks");
+    hold_lock(&mut h, false);
+    step(&mut h, json!({"key":"K","pressed":true}));
+    assert!(crate::snap_lock::on(&h.app));
+    step(&mut h, json!({"key":"K","pressed":false}));
+    assert!(!crate::snap_lock::on(&h.app));
+    step(&mut h, json!({"key":"K","pressed":true,"shift":true}));
+    assert!(crate::snap_lock::on(&h.app), "Shift was down first");
+    step(&mut h, json!({"key":"K","pressed":false}));
+    // The first click gives the line's Length box the keyboard.
+    pick(&mut h, [5.0, 30.0], false);
+    hover_at(&mut h, [15.0, 25.0]);
+    assert!(h.ctx.text_edit_focused());
+    step(&mut h, json!({"key":"K","pressed":true}));
+    assert!(!crate::snap_lock::on(&h.app), "typed into the box");
+}

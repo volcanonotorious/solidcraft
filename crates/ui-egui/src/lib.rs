@@ -503,6 +503,7 @@ pub(crate) mod small_window;
 pub mod smart_extrude;
 #[cfg(test)]
 mod smart_extrude_ui_tests;
+mod snap_lock;
 pub mod snap_wake;
 pub mod space_mouse;
 pub mod space_mouse_calibration;
@@ -2867,6 +2868,7 @@ impl SolveApp {
                         self.viewport.nav = None;
                     }
                 }
+                crate::snap_lock::COMMAND => self.viewport.snap_lock.latch(v.get("on").and_then(Value::as_bool)),
                 mode_id if navigation::toggle_mode(mode_id).is_some() => {
                     let mode = navigation::toggle_mode(mode_id);
                     let active = self.viewport.nav_toggle == mode;
@@ -3913,6 +3915,7 @@ impl SolveApp {
                 | "view.home"
                 | "select.dimensions_on_click"
                 | "view.tool.zoom"
+                | "view.snap_lock"
                 | "view.pan_mode"
                 | "view.orbit_mode"
                 | "view.zoom_mode"

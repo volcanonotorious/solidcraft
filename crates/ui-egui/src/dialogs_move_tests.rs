@@ -4794,3 +4794,45 @@ fn rotate_pivot_takes_a_sketch_point_on_another_copy() {
     let got = sel_point(&h.app, d, Some(&Sel::PlacedSketchPoint { sketch, id: "q".into(), path: vec![copy] })).expect("a point");
     near(got, Vec3::new(5.0, 45.0, 10.0));
 }
+
+/// Lock Snap Target held over a face keeps the pick on that face while another body covers it:
+/// the face's own snap points are the only ones picked, also the ones that are hidden, and the
+/// key's release gives the pointer back.
+#[test]
+fn a_held_lock_key_picks_only_the_locked_faces_points() {
+    let mut h = holed_plate_picking_from();
+    // Covers the plate's far left corner from the view, and stands on its top.
+    h.app.run("solid.box", json!({"length": 8, "width": 8, "height": 6, "corner": [0, 0, 10], "operation": "new"})).unwrap();
+    h.step(&json!({ "move": { "world": [22, 12, 10] } })).unwrap();
+    assert!(matches!(&h.app.viewport.hover, Some(crate::viewport::Hit::Face { body, .. }) if body == "Body1"), "{:?}", h.app.viewport.hover);
+    h.step(&json!({ "key": "F4", "pressed": true })).unwrap();
+    let corner = Vec3::new(0.0, 0.0, 10.0);
+    assert!(woken_has(&h, corner), "the face's points are awake: {:?}", h.app.viewport.woken);
+    // Over the other body, away from any of the face's points, the plate's face is still the target.
+    h.step(&json!({ "move": { "world": [5, 5, 16] } })).unwrap();
+    assert!(
+        matches!(&h.app.viewport.hover, Some(crate::viewport::Hit::Face { body, .. } | crate::viewport::Hit::Vertex { body, .. }) if body == "Body1"),
+        "{:?}",
+        h.app.viewport.hover
+    );
+    h.step(&json!({ "click": { "world": [0, 0, 10] } })).unwrap();
+    let from = h.app.dialog.as_ref().unwrap().inputs[1].items.clone();
+    assert!(matches!(from.as_slice(), [Sel::Vertex { body, point }] if body == "Body1" && point.dist(corner) < 1e-6), "{from:?}");
+    h.step(&json!({ "key": "F4", "pressed": false })).unwrap();
+    h.step(&json!({ "move": { "world": [5, 5, 16] } })).unwrap();
+    assert!(!matches!(&h.app.viewport.hover, Some(crate::viewport::Hit::Face { body, .. }) if body == "Body1"), "{:?}", h.app.viewport.hover);
+}
+
+/// Held on a snap point the lock keeps exactly that point: a click anywhere picks it.
+#[test]
+fn a_held_lock_key_keeps_the_snap_point_it_was_pressed_on() {
+    let mut h = holed_plate_picking_from();
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    h.step(&json!({ "move": { "world": [45, 20, 10] } })).unwrap();
+    h.step(&json!({ "key": "F4", "pressed": true })).unwrap();
+    h.step(&json!({ "move": { "world": [60, 40, 10] } })).unwrap();
+    h.step(&json!({ "click": { "world": [15, 10, 10] } })).unwrap();
+    let from = &h.app.dialog.as_ref().unwrap().inputs[1].items;
+    let centre = Vec3::new(45.0, 20.0, 10.0);
+    assert!(matches!(from.as_slice(), [Sel::Vertex { body, point }] if body == "Body1" && point.dist(centre) < 1e-6), "{from:?}");
+}

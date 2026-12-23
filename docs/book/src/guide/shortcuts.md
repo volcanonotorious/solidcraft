@@ -50,6 +50,7 @@ if that happens; recording is cancelled if the app loses focus.
 | Ctrl+7 | Isometric View | Home | Home View |
 | End | Fit: frame the selection, or everything shown; with a drawing open, the sheet | | |
 | Ctrl+Alt+O | Open View in New Window | Ctrl+Alt+W | Move View to Window (next window) |
+| F4 (hold) | Lock Snap Target: keep the snap target under the pointer | | |
 
 L, R and C start their tool family (lines, rectangles, circles) in the variant you used last, as
 the family's toolbar button does: after a Midpoint Line, L starts a Midpoint Line again. Pick
@@ -110,6 +111,27 @@ Hold the shortcut, then drag up or down with the left mouse button in the viewpo
 Releasing the shortcut stops the zoom. The Zoom button in the navigation bar also
 shows the assigned shortcut.
 
+### Lock the snap target
+
+Where edges, faces and points crowd together, the snap can jump to a neighbour as the mouse
+moves. Hold **F4** (**Lock Snap Target**) to keep the target under the pointer until you let go; a
+padlock shows by the pointer. With nothing under the pointer yet, the first target you reach is
+kept.
+
+- On a point (a corner, a hole's centre, a midpoint, a sketch point), the pick stays exactly there.
+- On an edge or a face, only that edge or face is picked from. Its own snap points can still be
+  chosen, including the corners of a face that something else covers.
+- On a sketch curve, the point slides along the curve. On a direction from a line (parallel,
+  perpendicular, extension, tangent) or a horizontal or vertical one, it slides along that direction
+  until you place the point; press the key again to lock the next one.
+
+It works for joint origins and the other dialogs that pick a point (Move, Align, Measure, a hole's
+place), the 2D and 3D sketch tools, a sketch point being dragged, and a part dragged in Assemble
+mode. Change the key in File › Keyboard Shortcuts; a letter key does nothing while you type in a
+value box. The Inventor keyboard profile uses F4 for Orbit Mode, so assign another key there. To
+lock without holding a key, run Lock Snap Target from command search: it stays on until you run it
+again or the tool ends. Scripts use `view.snap_lock {"on": true}`.
+
 Help › Keyboard Shortcuts in the app lists the current bindings, including any you changed.
 
 ### Keyboard profiles
@@ -143,7 +165,7 @@ T, O, I, P, X and D). Each profile adds:
 | Fusion | Ctrl+Alt+N | Navigation Bar (show or hide) | |
 | Inventor | S | Create Sketch | Search Commands loses S |
 | Inventor | R | Revolve | in a sketch, R still draws a rectangle |
-| Inventor | F3, F4 | Zoom Mode, Orbit Mode | |
+| Inventor | F3, F4 | Zoom Mode, Orbit Mode | Lock Snap Target loses F4 |
 | Inventor | F6 | Isometric View | not used: F6 fits the view in SolidCraft; Ctrl+7 is Isometric View |
 | Inventor | ], /, . | Plane, Axis, Point | |
 | Inventor | F2 | Pan Mode | not used: F2 renames in SolidCraft |
@@ -191,6 +213,7 @@ While drawing or dragging a sketch point:
 |---|---|
 | Ctrl/Cmd or Alt/Option (default) | suppress auto-snap for that gesture |
 | Shift | prefer a line midpoint when targeting (skips a curve-curve crossing) |
+| F4 (hold) | keep the current snap target: [lock the snap target](#lock-the-snap-target) |
 | Shift, while drawing a Two-Point, Center, Rounded or 3-Point Rectangle | draw a square and keep adjacent straight sides equal; enable in Preferences › Sketch (off by default) |
 
 Two-Point and Rounded Rectangles use the larger cursor extent. Center Rectangles use twice

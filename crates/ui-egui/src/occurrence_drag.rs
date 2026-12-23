@@ -257,6 +257,22 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
         return;
     };
     let at = apply_point(&placement.world, d.local);
+    // Lock Snap Target: on a point the part stays where it snapped, on a flush face it slides.
+    let locked = crate::snap_lock::on(app);
+    if locked && d.snapped.is_some() {
+        return;
+    }
+    if locked
+        && let Some(flush) = &d.flush
+        && let Some(plane) = d.snap.as_ref().and_then(|points| points.target_plane(&flush.target))
+    {
+        target = at + plane.dir_to_world(plane.dir_to_local(target - at));
+        let step = move_to(app, &d, at, target);
+        if let Some(d) = app.viewport.occurrence_drag.as_mut() {
+            d.step = step;
+        }
+        return;
+    }
     let snapped =
         d.snap.as_ref().and_then(|points| crate::assemble_snap::snap(points, app.viewport.assemble_snap, proj, dir, &placement.world, target - at));
     if let Some(snapped) = snapped {
@@ -272,14 +288,20 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
         d.snapped = snapped;
         d.flush = flush;
     }
-    if !target.is_finite() || !at.is_finite() || target.dist(at) < 1e-9 {
-        return;
-    }
-    let params = json!({"path": d.path, "at": [at.x, at.y, at.z], "point": [target.x, target.y, target.z], "continuous": true});
-    let step = run_frame(app, params, d.step);
+    let step = move_to(app, &d, at, target);
     if let Some(d) = app.viewport.occurrence_drag.as_mut() {
         d.step = step;
     }
+}
+
+/// One frame of the drag `d`, from the grabbed point's place `at` to `target`: the drag's undo step
+/// after it.
+fn move_to(app: &mut SolveApp, d: &Drag, at: Vec3, target: Vec3) -> Option<Arc<Document>> {
+    if !target.is_finite() || !at.is_finite() || target.dist(at) < 1e-9 {
+        return d.step.clone();
+    }
+    let params = json!({"path": d.path, "at": [at.x, at.y, at.z], "point": [target.x, target.y, target.z], "continuous": true});
+    run_frame(app, params, d.step.clone())
 }
 
 /// One frame of a drag: `occurrence.drag` with `params`, keeping the whole drag to one undo

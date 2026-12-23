@@ -121,7 +121,8 @@ in the drag's one undo step. While you drag or turn a part it is drawn see-throu
 the faces behind it. A flat face of the dragged part that comes within a few pixels of a flat face
 of another part that it faces and overlaps lands flush on it: both faces light up and the part goes
 on until the two lie in one plane. The **Snap** rows in the mode's options panel turn Centers,
-Middles, Corners, Axes and Faces on or off.
+Middles, Corners, Axes and Faces on or off. Hold **F4** to keep the snap it has: the part stays on
+the point, or slides on the face, wherever the pointer goes.
 
 **Align on the Assemble Mode tab.** **Align** opens the Align dialog for components, ready for
 From: pick a flat face on the part to move, then a flat face on another part, and the part holding
@@ -222,7 +223,8 @@ volumes in red, lists the pairs closer than its **Clearance** and each body's ne
 In the Joint and Joint Origin dialogs, picking a straight edge puts the origin at its midpoint
 with the motion axis along that edge. A revolute joint turns about the picked edge; a slider
 moves along it. Round edges use their circle's centre and normal. Existing saved joint origins
-keep their axes.
+keep their axes. On a crowded part, hold **F4** to
+[lock the origin](shortcuts.md#lock-the-snap-target) to the point, edge or face under the pointer.
 
 The Browser lists named joint origins under **Joints**, even before you create a joint.
 Click the eye beside an origin to hide its marker. The folder eye hides all the markers

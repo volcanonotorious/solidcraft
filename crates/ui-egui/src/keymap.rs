@@ -527,6 +527,24 @@ pub(crate) fn drag_zoom_held(app: &SolveApp, input: &egui::InputState) -> bool {
     input.focused && input.keys_down.iter().any(|key| drag_zoom_key(app, *key, input.modifiers))
 }
 
+/// The key held down now that runs `id`, for a command that lasts while its key is held. `held` is
+/// the key that was already found: it counts until it goes up, whatever modifier joins it. A
+/// modifier held first counts too, unless the chord it makes is another command's.
+pub(crate) fn held_key(app: &SolveApp, id: &str, input: &egui::InputState, held: Option<egui::Key>) -> Option<egui::Key> {
+    if !input.focused {
+        return None;
+    }
+    if let Some(key) = held.filter(|k| input.keys_down.contains(k)) {
+        return Some(key);
+    }
+    let keys = keys(app, id);
+    let runs = |key: egui::Key| {
+        let chord = key_name(key, input.modifiers);
+        keys.contains(&chord) || (keys.contains(&key_name(key, egui::Modifiers::NONE)) && command_for(app, &chord).is_none())
+    };
+    input.keys_down.iter().copied().find(|k| runs(*k))
+}
+
 /// Use the spec already available when walking the command list.
 fn keys_for_spec<'a>(app: &'a SolveApp, command: &CommandSpec) -> Vec<&'a str> {
     match app.keymap.custom.get(command.id) {
@@ -674,8 +692,8 @@ pub fn press(app: &mut SolveApp, key: &str, repeat: bool) {
         if repeat && matches!(id, "tab.view.pop_out" | "tab.view.move_to_window" | "view.wireframe") {
             return;
         }
-        if id == DRAG_ZOOM {
-            // The viewport reads the held chord. A key press must not latch Zoom.
+        if id == DRAG_ZOOM || id == crate::snap_lock::COMMAND {
+            // The viewport reads the held chord. A key press must not latch Zoom or the lock.
             return;
         }
         // Pressed again while a tool of the same family is out, with Preferences › Sketch asking

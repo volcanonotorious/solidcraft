@@ -1823,3 +1823,35 @@ fn true_3d_constraint_does_not_replace_a_foreign_curve_with_its_projection() {
     let d = wire_direction(&h, active, &drawn);
     assert!((d.x - d.y).abs() < 1e-6 && d.z.abs() < 1e-6, "drawn line should follow the foreign direction, not its projection: {d:?}");
 }
+
+/// Lock Snap Target held in a 3D sketch: a point on a box's edge slides along that edge, one on a
+/// corner stays there, wherever the pointer goes, until the key is let go.
+#[test]
+fn a_held_lock_key_keeps_a_3d_point_on_its_edge_or_corner() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.preferences.look_at_anim = false;
+    h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 20})).unwrap();
+    h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+    h.app.run("sketch.options", json!({"sketch_3d":true})).unwrap();
+    h.call("ui.view", json!({"view":"home"}));
+    h.call("ui.view", json!({"view":"fit"}));
+    h.app.start("sketch.point3d");
+    h.frames(3);
+    let hover = |h: &mut crate::scenario::Harness, at: [f64; 3]| {
+        h.step(&json!({"move":{"world":at}})).unwrap();
+        crate::sketch3d::hovered().unwrap()
+    };
+    // The front top edge, off its middle.
+    let (_, label) = hover(&mut h, [12.0, 0.0, 20.0]);
+    assert_eq!(label, "Edge");
+    h.step(&json!({"key":"F4","pressed":true})).unwrap();
+    let (at, _) = hover(&mut h, [25.0, 18.0, 20.0]);
+    assert!(at.y.abs() < 1e-9 && (at.z - 20.0).abs() < 1e-9 && at.x > 12.0, "on the edge: {at:?}");
+    h.step(&json!({"key":"F4","pressed":false})).unwrap();
+    let (at, _) = hover(&mut h, [25.0, 18.0, 20.0]);
+    assert!(at.dist(Vec3::new(25.0, 18.0, 20.0)) < 0.5, "let go: {at:?}");
+    hover(&mut h, [40.0, 0.0, 20.0]);
+    h.step(&json!({"key":"F4","pressed":true})).unwrap();
+    let (at, _) = hover(&mut h, [25.0, 18.0, 20.0]);
+    assert!(at.dist(Vec3::new(40.0, 0.0, 20.0)) < 1e-9, "on the corner: {at:?}");
+}

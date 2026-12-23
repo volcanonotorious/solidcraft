@@ -106,6 +106,10 @@ CommandSpec::new("view.tool.zoom", "Drag to Zoom", crate::checked!("view.tool.zo
     .icon("zoom").noundo().doc_only().any_part()
     .contract(&ZOOM_TOOL_CONTRACT).output(output_schema_for::<ZoomTool>)
     .params("on?: bool (omitted: toggle) → on?; latch the Zoom tool for left-button drags. A shortcut assigned in the UI zooms while held"),
+CommandSpec::new("view.snap_lock", "Lock Snap Target", crate::checked!("view.snap_lock", snap_lock))
+    .icon("snap").key("F4").noundo().doc_only().any_part()
+    .contract(&DISPLAY_TOGGLE_CONTRACT).output(output_schema_for::<DisplayToggleResult>)
+    .params("on?: bool (omitted: toggle) → on?; while a point or joint origin is placed, keep snapping to the target under the pointer until turned off or the tool ends. Its key locks while held"),
 CommandSpec::new("view.pan_mode", "Pan Mode", crate::checked!("view.pan_mode", pan_mode))
     .icon("pan").noundo().doc_only()
     .contract(&DISPLAY_TOGGLE_CONTRACT).output(output_schema_for::<DisplayToggleResult>)
@@ -445,6 +449,10 @@ fn view_toggle(p: &Value, cmd: &str, key: &str) -> Result<Value> {
 
 fn zoom_tool(_s: &mut Session, p: &Value) -> Result<Value> {
     view_toggle(p, "view.tool.zoom", "on")
+}
+
+fn snap_lock(_s: &mut Session, p: &Value) -> Result<Value> {
+    view_toggle(p, "view.snap_lock", "on")
 }
 
 fn pan_mode(_s: &mut Session, p: &Value) -> Result<Value> {
@@ -878,6 +886,7 @@ mod tests {
         }
         for (id, key) in [
             ("view.tool.zoom", "on"),
+            ("view.snap_lock", "on"),
             ("view.pan_mode", "on"),
             ("view.orbit_mode", "on"),
             ("view.zoom_mode", "on"),
@@ -903,6 +912,7 @@ mod tests {
             "view.home",
             "view.tool",
             "view.tool.zoom",
+            "view.snap_lock",
             "view.pan_mode",
             "view.orbit_mode",
             "view.zoom_mode",

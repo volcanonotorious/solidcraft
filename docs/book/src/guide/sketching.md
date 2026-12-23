@@ -535,7 +535,8 @@ The pointer snaps to existing sketch points, to a line's midpoint, and to **wher
 curves cross** (two lines, a line and a circle or arc, or two circles or arcs). The snap
 hint shows **X**. The new point stays on both curves when either one moves. Hold **Shift**
 to prefer a line midpoint instead; hold Ctrl/Cmd or Alt/Option (the default suppress chord)
-to stop snapping for that gesture. Scripts pass `"x:<curve>+<curve>:x,y"` as a point
+to stop snapping for that gesture. Hold **F4** to
+[lock the snap](shortcuts.md#lock-the-snap-target) to the target it has. Scripts pass `"x:<curve>+<curve>:x,y"` as a point
 argument, the same way `"mid:<line>"` and `"on:<curve>:x,y"` work.
 
 With Preferences › Sketch › **Line up with other sketch points while drawing** turned on (it's

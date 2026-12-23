@@ -336,6 +336,10 @@ pub fn placed(app: &SolveApp, t: &Tool, p: &(Vec2, Option<String>)) -> (Vec2, Op
         let point = effective(app, t, p.0);
         return if point == p.0 { p.clone() } else { (point, None) };
     }
+    // A point locked to a snap target stays on it: an axis snap would take a line's end off it.
+    if p.1.is_none() && crate::sketch_tools::snap_lock::is_locked_point(p.0) {
+        return p.clone();
+    }
     // A line snapped through a circle's centre stays on that radial line. The axis snap would
     // pull a near-horizontal diameter off the centre.
     if line

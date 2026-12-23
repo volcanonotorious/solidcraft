@@ -18,7 +18,7 @@
 //! Align's picks later without the drag changing.
 
 use cad_geom::plane_geom::{FlatOutline, FlushTarget};
-use cad_values::Vec3;
+use cad_values::{Plane, Vec3};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::{Mat, apply_point, mat_inverse};
 use solidcraft_engine::snap::{SnapKind, snap_points_from};
@@ -93,6 +93,14 @@ pub struct Points {
     /// The other parts' flat faces, made ready once to be met flush, and which face each is.
     pub target_faces: Vec<FlushTarget>,
     pub target_names: Vec<(String, usize)>,
+}
+
+impl Points {
+    /// The plane of the other parts' flat face `name`.
+    pub(crate) fn target_plane(&self, name: &(String, usize)) -> Option<Plane> {
+        let at = self.target_names.iter().position(|n| n == name)?;
+        self.target_faces.get(at).map(|face| face.plane)
+    }
 }
 
 /// A face snap found for one frame: the move that puts the dragged part's face flush on the other
