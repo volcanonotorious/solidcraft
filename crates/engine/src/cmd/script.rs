@@ -485,6 +485,7 @@ fn timeline_steps(
         (doc.annotations.is_empty(), "model annotations"),
         (doc.welds.is_empty() && doc.weld_execution_class.is_none(), "welds"),
         (doc.named_selections.is_empty(), "named selections"),
+        (doc.design_versions.is_empty(), "named versions"),
         (doc.gears.is_empty(), "spur gear settings (gear.edit)"),
         (doc.collision_shapes.is_empty(), "collision shapes"),
         (doc.edgeless_bodies.is_empty() && doc.triangle_edge_bodies.is_empty(), "edge display of bodies (body.edge_lines, body.triangle_edges)"),

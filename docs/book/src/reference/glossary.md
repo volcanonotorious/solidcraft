@@ -925,6 +925,19 @@ from anywhere in the design. It does not change how the Browser lists them, as a
 - **Elsewhere:** saved selection, selection set.
 - **For translators:** a saved choice of items, not the act of selecting.
 
+### named version
+
+The whole design as it was at one moment, kept under a name in the design's own file, so it can be
+looked at again or put back. A checkpoint is different: it lasts only until the design closes, and
+nobody names it.
+
+- **In SolidCraft:** `version.save` ("Save Version"), `version.restore`, `version.rename`,
+  `version.delete`, `version.list`; the Versions folder in the Browser; the `design_versions`
+  design-file key.
+- **Don't use:** revision (that is the *Revision* design property), snapshot, backup, checkpoint.
+- **Elsewhere:** version, milestone, saved state.
+- **For translators:** a kept state of one design, not a release of SolidCraft.
+
 ### note
 
 Text on a sheet or a view of a drawing, in its fields and its words, that may point at the model

@@ -945,6 +945,7 @@ fn finish_decode(
     {
         return Err(DocError::Invalid("document too large".into()));
     }
+    crate::design_versions::check(&d.design_versions)?;
     crate::point_cloud::check_all_for_read(&d.point_clouds, !crate::render_resources::defer_point_cloud_complex())?;
     let feature_ids: std::collections::BTreeSet<_> = d.features.iter().map(|feature| feature.id).collect();
     let mut group_ids = std::collections::BTreeSet::new();

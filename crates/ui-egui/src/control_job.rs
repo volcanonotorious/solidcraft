@@ -340,7 +340,9 @@ pub(crate) fn computes_ahead(command: &str, params: &Value) -> bool {
     let Some(id) = spec_id(command) else { return false };
     // A checkpoint restored is evaluated ahead too (the copy takes it, `Session::ahead_for`); one
     // only forgotten evaluates nothing.
-    if matches!(id, "edit.undo" | "edit.redo") || (id == "edit.restore_checkpoint" && params.get("forget").and_then(Value::as_bool) != Some(true)) {
+    if matches!(id, "edit.undo" | "edit.redo" | "version.restore")
+        || (id == "edit.restore_checkpoint" && params.get("forget").and_then(Value::as_bool) != Some(true))
+    {
         return true;
     }
     let area = id.split('.').next().unwrap_or_default();

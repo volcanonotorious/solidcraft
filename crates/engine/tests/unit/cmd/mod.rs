@@ -319,6 +319,11 @@ pub(crate) mod tolerance_stack {
     mod tests;
 }
 #[path = "."]
+pub(crate) mod version {
+    #[path = "version_tests.rs"]
+    mod tests;
+}
+#[path = "."]
 pub(crate) mod vertex_chamfer {
     #[path = "vertex_chamfer_tests.rs"]
     mod tests;

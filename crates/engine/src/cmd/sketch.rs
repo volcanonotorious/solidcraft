@@ -2075,7 +2075,7 @@ fn cancel_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     // As Undo does: the session evaluates the design it is given.
     // Undo of Cancel reopens this edit, so retain its return position for a later Finish.
     s.sketch_entry = entry.restore_marker.map(|_| entry.clone());
-    s.doc = entry.doc;
+    s.doc = solidcraft_doc::design_versions::with_versions_of(&s.doc, entry.doc);
     let marker = marker.filter(|m| *m < s.doc.features.len());
     if s.doc.marker != marker {
         s.doc_mut().marker = marker;
@@ -2214,7 +2214,8 @@ fn finish_edit_history(s: &mut Session, entry: &SketchEntry, marker: Option<usiz
     let Some(start) = edit_history_start(s, entry) else {
         return;
     };
-    let mut before = (*entry.doc).clone();
+    // A named version renamed or deleted meanwhile is no change of the sketch's.
+    let mut before = (*solidcraft_doc::design_versions::with_versions_of(&s.doc, entry.doc.clone())).clone();
     before.marker = marker.filter(|m| *m < before.features.len());
     let mut after = (*s.doc).clone();
     after.marker = marker.filter(|m| *m < after.features.len());
@@ -2243,6 +2244,7 @@ fn finish_edit_history(s: &mut Session, entry: &SketchEntry, marker: Option<usiz
             last_capture_state: entry.last_capture_state.clone(),
             visibility: entry.visibility.clone(),
             part: None,
+            whole: false,
             numbers: Vec::new(),
             section,
             evaluated: None,

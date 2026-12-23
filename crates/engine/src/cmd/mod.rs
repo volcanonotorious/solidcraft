@@ -516,6 +516,8 @@ mod tab_layouts;
 mod tab_views;
 pub(crate) mod threads;
 mod tolerance_stack;
+mod version;
+pub use version::version_copy;
 mod vertex_chamfer;
 mod view_dxf;
 mod view_navigation;
@@ -1061,6 +1063,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(edit::COMMANDS.iter());
     v.extend(selection::COMMANDS.iter());
     v.extend(named_selection::COMMANDS.iter());
+    v.extend(version::COMMANDS.iter());
     v.extend(clipboard::COMMANDS.iter());
     v.extend(sketch_clipboard::COMMANDS.iter());
     v.extend(script::COMMANDS.iter());

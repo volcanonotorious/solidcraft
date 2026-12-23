@@ -38,6 +38,7 @@ Inspect one feature of each kind, not every copy.
 
   Everything after the insert recomputes, and a feature that worked can now fail. Seen: a corner fillet after an inserted chamfer.
 - **Risky or multi-step edits:** take `edit.checkpoint` in its own call first. `edit.restore_checkpoint {checkpoint}` goes back exactly. Restoring uses the checkpoint up (and any later ones): take a new one to go back again, or pass `keep: true` to leave it and the later ones in place (build A, checkpoint, go back, build B, checkpoint, restore the better one). Only the last 16 are kept. A `batch` rolls itself back; separate `call_command` calls do not.
+- **A state the user wants to keep** goes in the design file with `version.save {name}`, and `version.restore {version}` puts it back as one undo step. Checkpoints end with the session; versions are saved with the design. Restoring first keeps the current design as another version (`keep_current: false` skips that).
 - **Deleting:** `timeline.dependents {feature}` first. It lists what is deleted with it and what would fail.
 - **Ambiguous wording:** "2 mm higher" on a value written as `wall + 6` can be relative (`wall + 8`) or absolute.
   - Keep the design's intent, which is the relative reading.
