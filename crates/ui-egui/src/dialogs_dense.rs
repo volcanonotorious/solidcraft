@@ -28,6 +28,7 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::Package(_) => Some("file.package"),
         Kind::ViewDxf { .. } => Some("file.export_view_dxf"),
         Kind::ViewNavigator(_) => Some("view.navigator"),
+        Kind::SetPivot(_) => Some(crate::placed_pivot::COMMAND),
         Kind::InsertDrawing(p) => Some(if p.command.ends_with("dxf") { "sketch.insert_dxf" } else { "sketch.insert_svg" }),
         Kind::InsertAirfoil(_) => Some("sketch.insert_airfoil"),
         Kind::Gear(g) => Some(crate::dialogs_gear::command_id(g)),
@@ -1040,6 +1041,10 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         Kind::Package(f) => crate::dialogs_package::rows(host, f),
         Kind::ViewDxf { dashed, tolerance, zero_origin } => crate::dialogs_view_dxf::rows(app, host, dashed, tolerance, zero_origin),
         Kind::ViewNavigator(form) => crate::view_gizmo::rows(app, host, form, &d.inputs),
+        Kind::SetPivot(_) => {
+            enter |= crate::placed_pivot::rows(app, d, host);
+            enter |= crate::snap_to::rows(app, d, host);
+        }
         Kind::InsertDrawing(p) => crate::dialogs_insert_drawing::rows(app, host, p),
         Kind::InsertAirfoil(a) => crate::dialogs_insert_airfoil::rows(host, a),
         Kind::Gear(g) => crate::dialogs_gear::rows(host, g),
@@ -2075,6 +2080,10 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
     if let Some(fields) = super::tool_definitions::fields(d) {
         let mut enter = render(host, fields);
         scale_type_switched(&mut d.kind, scale_was_per_axis);
+        if matches!(d.kind, Kind::Scale { .. }) {
+            let own = !selection::items(&d.inputs, 1).is_empty();
+            crate::placed_pivot::use_row(app, d, host, own);
+        }
         if matches!(d.kind, Kind::Pipe { .. }) {
             enter |= crate::dialogs_new_component::name_row(d, host);
         }
@@ -2404,6 +2413,10 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         k @ Kind::Move { .. } => {
             enter |= crate::dialogs_move::rows(host, k, &move_constraint);
             enter |= crate::dialogs_move::pivot_rows(host, &d.kind, &d.inputs, &mut d.extra);
+            if matches!(move_constraint, crate::dialogs_move::MoveConstraint::Free) {
+                let own = crate::dialogs_move::own_pivot(d);
+                crate::placed_pivot::use_row(app, d, host, own);
+            }
             crate::dialogs_move::kept_axis_note(host, &d.inputs, &d.extra);
             crate::dialogs_move::welded_note(host, app, d);
             if shared {
@@ -2677,6 +2690,10 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
     // Loft and Surface Loft: the first and the last section's angle and strength (#16528).
     if crate::loft_handles::applies(d) {
         enter |= crate::loft_handles::rows(app, host, d);
+    }
+    // What a pick or a drag snaps to (#18124).
+    if crate::snap_to::applies(d) {
+        enter |= crate::snap_to::rows(app, d, host);
     }
     enter
 }

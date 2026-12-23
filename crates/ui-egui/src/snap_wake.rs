@@ -223,9 +223,11 @@ pub fn update(app: &mut SolveApp, hits: &[Hit], keep: bool, near: Option<(&Proj,
 }
 
 /// The points an item offers, found where the design keeps it ([`in_model`]), and the holes'
-/// centres among them, each with a point on its rim (#11476).
+/// centres among them, each with a point on its rim (#11476). Only of the kinds the dialog's Snap
+/// To section has on (`snap_to`, #18124).
 fn offered(app: &SolveApp, item: &Sel) -> (Vec<SnapPoint>, Vec<(Vec3, Vec3)>) {
-    let from = solidcraft_engine::snap::snap_points_from(&app.session, &in_model(app, item));
+    let mut from = solidcraft_engine::snap::snap_points_from(&app.session, &in_model(app, item));
+    from.retain(|(p, _)| crate::snap_to::takes(app, p.kind));
     let rims = from.iter().filter(|(p, _)| p.kind == SnapKind::Centre).filter_map(|(p, source)| source.edge.map(|e| (p.at, e))).collect();
     (from.into_iter().map(|(p, _)| p).collect(), rims)
 }

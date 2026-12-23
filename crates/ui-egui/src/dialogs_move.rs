@@ -379,7 +379,7 @@ fn on_moved(moved: &[String], s: &Sel) -> bool {
 
 /// The bodies the picks stand for: the bodies picked, and the bodies of each picked component
 /// (the bodies its placement shows, as a Browser row lists them).
-fn bodies_of(app: &SolveApp, d: &Dialog) -> Vec<String> {
+pub(crate) fn bodies_of(app: &SolveApp, d: &Dialog) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let st = match d.editing {
         Some((eid, _)) => app.session.model.state_before(eid),
@@ -1184,7 +1184,7 @@ pub(crate) fn rows(host: &mut impl ToolBody, k: &mut Kind, move_constraint: &Mov
 /// Where a point pick is: a round edge stands for its centre, where the model is before this
 /// move, in the world (a body of a placed component where its occurrence puts it, as it was
 /// picked); any other pick is where it was picked.
-fn sel_point(app: &SolveApp, d: &Dialog, s: Option<&Sel>) -> Option<Vec3> {
+pub(crate) fn sel_point(app: &SolveApp, d: &Dialog, s: Option<&Sel>) -> Option<Vec3> {
     let s = s?;
     match s {
         Sel::Edge { body, index, point } => {
@@ -1265,8 +1265,14 @@ fn bodies_center(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
 }
 
 /// What a Free Move turns about: the picked pivot, else the kept one (editing: the stored
-/// origin, in the world), else the bodies' centre.
+/// origin, in the world), else the placed one (`placed_pivot`), else the bodies' centre.
 fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
+    given_pivot(app, d).or_else(|| crate::placed_pivot::used(app, d)).or_else(|| bodies_center(app, d))
+}
+
+/// The Free Move's own pivot, picked or kept; none: it turns about the placed pivot or the
+/// bodies' centre.
+fn given_pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
     if let Some(p) = sel_point(app, d, items(d, 1).first()) {
         return Some(p);
     }
@@ -1274,12 +1280,27 @@ fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
         return Some(p);
     }
     if saved_pivot_cleared(d) {
-        return bodies_center(app, d);
+        return None;
     }
-    if let Some(a) = d.extra.get("pivot").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()) {
-        return Some(Vec3::new(a[0], a[1], a[2]));
+    let kept = d.extra.get("pivot").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok())?;
+    Some(kept.into())
+}
+
+/// Whether the move is given a pivot of its own, picked or typed, or a Rotate an axis picked on the
+/// model, so the placed one isn't used.
+pub(crate) fn own_pivot(d: &Dialog) -> bool {
+    match d.kind {
+        Kind::Move { mode: FREE, .. } => !items(d, 1).is_empty(),
+        Kind::Move { mode: ROTATE, .. } => own_line(d) || !items(d, 2).is_empty() || typed_pivot(&d.extra).iter().any(|t| !t.is_empty()),
+        _ => false,
     }
-    bodies_center(app, d)
+}
+
+/// Whether a Rotate's axis is an edge, a face or a construction axis, which says where the turn is
+/// as well as which way: it turns there, not about the placed pivot. An origin axis gives only the
+/// way.
+fn own_line(d: &Dialog) -> bool {
+    items(d, 1).first().is_some_and(|s| !matches!(s, Sel::Axis { feature: None, .. }))
 }
 
 /// Whether the move turns about the origin an edited move stored: its stored values, expressions
@@ -1634,9 +1655,10 @@ fn step(app: &SolveApp, d: &Dialog) -> Result<Step, String> {
 }
 
 /// The point the turn goes through when one is given: in Rotate the picked Pivot, else the typed
-/// Pivot X, Y and Z (a blank one is 0, all blank is none). An edited turn's Pivot X, Y and Z show
-/// its saved point, in Free Move too. The point and the origin to send, typed expressions kept
-/// as typed, a bare number read in the design's unit.
+/// Pivot X, Y and Z (a blank one is 0, all blank is none), else, for an origin axis, the placed one
+/// (`placed_pivot`).
+/// An edited turn's Pivot X, Y and Z show its saved point, in Free Move too. The point and the
+/// origin to send, typed expressions kept as typed, a bare number read in the design's unit.
 fn rotate_pivot(app: &SolveApp, d: &Dialog) -> Result<Option<(Vec3, Value)>, String> {
     let Kind::Move { mode, .. } = d.kind else { return Ok(None) };
     let saved = d.extra.get(PIVOT_SAVED);
@@ -1656,7 +1678,8 @@ fn rotate_pivot(app: &SolveApp, d: &Dialog) -> Result<Option<(Vec3, Value)>, Str
     }
     let typed = typed_pivot(&d.extra);
     if typed.iter().all(String::is_empty) {
-        return Ok(None);
+        let placed = crate::placed_pivot::used(app, d).filter(|_| mode == ROTATE && !own_line(d));
+        return Ok(placed.map(|p| (p, json!([mm(p.x), mm(p.y), mm(p.z)]))));
     }
     // Fields left as the edit filled them send the stored origin itself.
     if saved == Some(&json!(typed))
@@ -1874,7 +1897,7 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
                 let along = delta.x * j.frame[2].x + delta.y * j.frame[2].y + delta.z * j.frame[2].z;
                 j.pivot + j.frame[2] * along
             } else {
-                pivot(app, d).unwrap_or(j.pivot)
+                given_pivot(app, d).or_else(|| bodies_center(app, d)).unwrap_or(j.pivot)
             };
             Some(gizmo::Triad { center: base + world_t, translate, rotate, frame: j.frame, axes, rings })
         }
@@ -1988,18 +2011,7 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag, grid_ctx: solidcraft_engine
     let turning = d.extra.contains_key("ring_set");
     let v0: [f64; 6] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| serde_json::from_value(v.clone()).ok());
-    let fmt_drag = |mm: f64| {
-        if crate::tool_modifiers::manipulator_free() {
-            crate::length_input::model(&app.session.doc, mm)
-        } else {
-            crate::canvas::format_len_triad_drag(
-                &app.session.doc,
-                mm,
-                crate::canvas::snap_step(app.cam.half_height(), grid_ctx),
-                app.preferences.length_decimals,
-            )
-        }
-    };
+    let fmt_drag = |mm: f64| crate::snap_to::dragged_length(app, mm, grid_ctx);
     let Kind::Move { x, y, z, rx, ry, rz, .. } = &mut d.kind else { return };
     match (g.change, &move_constraint) {
         (Change::Translate(t), MoveConstraint::SingleJoint(j)) => {

@@ -171,6 +171,7 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::Surface { .. }
         | Kind::SaveMesh { .. }
         | Kind::ViewNavigator { .. }
+        | Kind::SetPivot(_)
         | Kind::UrdfExport { .. }
         | Kind::SdfExport(_)
         | Kind::StepExport { .. }

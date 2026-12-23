@@ -375,6 +375,7 @@ pub mod pencil;
 pub mod personal_sheet_rules;
 pub(crate) mod pick_index;
 pub(crate) mod place_gizmo;
+pub(crate) mod placed_pivot;
 mod plane_resize;
 mod plugin_events;
 mod plugin_images;
@@ -503,6 +504,7 @@ pub(crate) mod small_window;
 pub mod smart_extrude;
 #[cfg(test)]
 mod smart_extrude_ui_tests;
+pub(crate) mod snap_to;
 pub mod snap_wake;
 pub mod space_mouse;
 pub mod space_mouse_calibration;
@@ -3932,6 +3934,7 @@ impl SolveApp {
                 | "browser.expand_all"
                 | "browser.expand_visible"
                 | "browser.collapse_all"
+                | "view.reset_pivot"
         ) {
             let _ = self.run(id, json!({}));
             return;

@@ -12,7 +12,7 @@ use solidcraft_doc::ids::ObjectId;
 
 use super::canvas::CanvasPlane;
 use super::check::{located, whole};
-use super::types::{CameraParam, FeatureCommon, LengthExpr, feature_common, present};
+use super::types::{CameraParam, FeatureCommon, LengthExpr, Point3, feature_common, present};
 use crate::browser_find::{Kind, MAX_PATTERN_CHARS, Pattern, Search};
 
 /// Repair a part the modelling kernel refuses, or an open part that should be a solid: faces
@@ -1728,15 +1728,16 @@ impl JsonSchema for ViewCamera {
                 "fov": {"description": "Vertical field of view; 0 is orthographic. Default: 0.", "type": "number", "default": 0.0},
                 "roll": {"description": "Rotation about the view direction, in radians. Default: 0.", "type": "number", "default": 0.0},
                 "up": {"description": "The world axis pointing up. Default: z.", "type": "string", "enum": ["z", "y"], "default": "z"},
-                "frame": {"description": "The design frame the angles are in, as `ui.camera` and the view commands always give it: {front, top}, two principal world axes at right angles, or null for none (the up axis); a camera given back is turned into the design's current frame and shows the view it was captured at. Omitted: the angles are in the design's current frame. Anything else is refused.", "type": ["object", "null"]}
+                "frame": {"description": "The design frame the angles are in, as `ui.camera` and the view commands always give it: {front, top}, two principal world axes at right angles, or null for none (the up axis); a camera given back is turned into the design's current frame and shows the view it was captured at. Omitted: the angles are in the design's current frame. Anything else is refused.", "type": ["object", "null"]},
+                "pivot": {"description": "`view.save` only: the pivot the view keeps, in mm: [x, y, z], as `view.list` gives it. Omitted: the pivot placed now, if any.", "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
             },
             "required": ["target", "yaw", "pitch", "distance"]
         })
     }
 }
 
-/// Keep the camera as a named view of the design. One undo step. A view of the same name is
-/// replaced.
+/// Keep the camera as a named view of the design, with the pivot placed now (`view.set_pivot`).
+/// One undo step. A view of the same name is replaced.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields, transform = camera_required)]
 pub struct ViewSaveParams {
@@ -1794,6 +1795,33 @@ pub struct ViewHome {
     /// The camera Home goes to now; none: the iso view framing the model.
     #[schemars(with = "Option<ViewEntry>")]
     pub home: Option<solidcraft_doc::NamedView>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Place the pivot: the point Rotate, Scale and Free Move turn and scale about while they are given
+/// no pivot of their own (#18124). View state: not an undo step, but `view.save` keeps it with the
+/// view and `view.apply` places it again.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ViewSetPivotParams {
+    /// Where the pivot goes, in world mm: [x, y, z].
+    pub at: Point3,
+}
+
+/// `view.reset_pivot` takes no parameters: the pivot is removed, and Rotate, Scale and Free Move
+/// then work as if none had been placed. View state, not an undo step; refused when no pivot is
+/// placed.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ViewResetPivotParams {}
+
+/// What `view.set_pivot` and `view.reset_pivot` return.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ViewPivot {
+    /// The pivot now, in world mm: [x, y, z]; null: none is placed.
+    pub pivot: Option<[f64; 3]>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -1905,6 +1933,10 @@ pub struct ViewEntry {
     /// saved, or the frame its camera named. Left out: the up axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<ViewEntryFrame>,
+    /// The pivot placed when the view was saved, in world mm: [x, y, z]; `view.apply` places it
+    /// again. Left out: the view leaves the pivot as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 3]>,
 }
 
 /// The design frame a named view's angles are in: two world axes at right angles.

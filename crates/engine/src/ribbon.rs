@@ -139,6 +139,9 @@ pub const SECTIONS: &[Section] = &[
             "scan.align",
             "solid.pattern.circular",
             "solid.pattern.path",
+            // What Move, Rotate and Scale turn and scale about (#18124).
+            "view.set_pivot",
+            "view.reset_pivot",
         ],
     },
     Section { tab: "MODEL", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },

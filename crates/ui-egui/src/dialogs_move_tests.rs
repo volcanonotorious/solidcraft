@@ -1225,6 +1225,293 @@ fn woken_points_of_the_moved_body_follow_the_preview() {
     assert_eq!(shown, vec![kept], "another body's point stays put");
 }
 
+/// A 40 × 30 × 10 box from the origin, and a pivot placed at its corner (40, 30, 0).
+fn box_with_a_placed_pivot() -> crate::scenario::Harness {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    h.app.run("view.set_pivot", json!({"at": [40, 30, 0]})).unwrap();
+    h
+}
+
+fn whole_box() -> Vec<Sel> {
+    vec![Sel::Body { name: "Body1".into() }]
+}
+
+/// #18124: Rotate turns about the pivot placed with Set Pivot while it has none of its own. A 90
+/// degree turn about +Z of the box 0..40 by 0..30 about (40, 30) takes x to 40..70 and y to -10..30.
+#[test]
+fn rotate_turns_about_the_placed_pivot() {
+    let mut h = box_with_a_placed_pivot();
+    let d = rotate_dialog(&mut h, whole_box(), Sel::Axis { name: "Z".into(), feature: None }, None, None, "90 deg");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(40.0, -10.0, 0.0));
+    near(max, Vec3::new(70.0, 30.0, 10.0));
+
+    // Edited later, the turn keeps the point it was made with, wherever the pivot is by then.
+    h.app.run("view.set_pivot", json!({"at": [5, 5, 5]})).unwrap();
+    let id = h.app.session.doc.features.last().unwrap().id;
+    let d = crate::dialogs::for_feature(&h.app, id, None).unwrap();
+    assert!(crate::placed_pivot::used(&h.app, &d).is_none());
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(40.0, -10.0, 0.0));
+    near(max, Vec3::new(70.0, 30.0, 10.0));
+}
+
+/// An edge picked as Rotate's axis is where it turns, wherever the placed pivot is, and the turn
+/// still follows that edge. The box 0..40 by 0..30 turned 90 degrees either way about its upright
+/// edge at the origin stays against that edge; about the pivot at (40, 30) it would not.
+#[test]
+fn rotate_turns_about_a_picked_edge_not_the_placed_pivot() {
+    let mut h = box_with_a_placed_pivot();
+    let upright =
+        h.app.session.model.state().body("Body1").unwrap().mesh().edges.iter().position(|e| e.iter().all(|p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9));
+    let edge = Sel::Edge { body: "Body1".into(), index: upright.unwrap(), point: Vec3::new(0.0, 0.0, 5.0) };
+    let d = rotate_dialog(&mut h, whole_box(), edge, None, None, "90 deg");
+    assert!(own_pivot(&d));
+    let (_, params) = crate::dialogs::apply_commands(&h.app, &d).unwrap().remove(0);
+    assert!(params.get("about").is_some(), "{params}");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    if min.x < -1.0 {
+        near(min, Vec3::new(-30.0, 0.0, 0.0));
+        near(max, Vec3::new(0.0, 40.0, 10.0));
+    } else {
+        near(min, Vec3::new(0.0, -40.0, 0.0));
+        near(max, Vec3::new(30.0, 0.0, 10.0));
+    }
+}
+
+/// A pivot picked or typed in the dialog comes before the placed one, and Use Pivot unticked
+/// leaves the placed one out: the axis is then where it was picked, here through the origin.
+#[test]
+fn a_pivot_of_the_move_itself_or_use_pivot_off_leaves_the_placed_one_out() {
+    let z = || Sel::Axis { name: "Z".into(), feature: None };
+    for (typed, use_pivot, min, max) in [
+        (Some(["40 mm", "0 mm", "0 mm"]), true, Vec3::new(10.0, -40.0, 0.0), Vec3::new(40.0, 0.0, 10.0)),
+        (None, false, Vec3::new(-30.0, 0.0, 0.0), Vec3::new(0.0, 40.0, 10.0)),
+    ] {
+        let mut h = box_with_a_placed_pivot();
+        let mut d = rotate_dialog(&mut h, whole_box(), z(), None, typed, "90 deg");
+        if !use_pivot {
+            d.extra.insert("use_pivot".into(), json!(false));
+        }
+        assert_eq!(own_pivot(&d), typed.is_some());
+        apply_rotate(&mut h, &d);
+        let (got_min, got_max) = world_bounds(&h, "Body1");
+        near(got_min, min);
+        near(got_max, max);
+    }
+}
+
+/// Free Move's triad stands on the placed pivot and its rings turn about it; with none placed, or
+/// Use Pivot unticked, both stay at the bodies' centre as before.
+#[test]
+fn free_move_turns_about_the_placed_pivot() {
+    let mut h = box_with_a_placed_pivot();
+    h.app.start("solid.move");
+    let mut d = h.app.dialog.clone().unwrap();
+    d.kind = kind(FREE, &h.app.session.doc);
+    d.inputs = inputs(FREE);
+    d.inputs[0].items = whole_box();
+    if let Kind::Move { rz, .. } = &mut d.kind {
+        *rz = "90 deg".into();
+    }
+    near(triad(&h.app, &d).unwrap().center, Vec3::new(40.0, 30.0, 0.0));
+    let centre = Vec3::new(20.0, 15.0, 5.0);
+    let mut unticked = d.clone();
+    unticked.extra.insert("use_pivot".into(), json!(false));
+    near(triad(&h.app, &unticked).unwrap().center, centre);
+    let placed = h.app.session.pivot.take();
+    near(triad(&h.app, &d).unwrap().center, centre);
+    h.app.session.pivot = placed;
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(40.0, -10.0, 0.0));
+    near(max, Vec3::new(70.0, 30.0, 10.0));
+}
+
+/// Set Pivot from the toolbar: a click on a face centre's snap point fills Pivot X, Y and Z, a
+/// value typed after it takes the pick back, and OK places the pivot without an undo step.
+#[test]
+fn set_pivot_takes_a_pick_then_a_typed_value() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    h.app.cam.distance = 160.0;
+    h.settle();
+    let steps = h.app.session.doc.features.len();
+    h.app.start("view.set_pivot");
+    h.frames(2);
+    let at = |h: &crate::scenario::Harness| crate::placed_pivot::place(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    near(at(&h), Vec3::ZERO);
+    h.step(&json!({"move": {"world": [12, 9, 10]}})).unwrap();
+    h.step(&json!({"click": {"world": [20, 15, 10]}})).unwrap();
+    h.frames(2);
+    near(at(&h), Vec3::new(20.0, 15.0, 10.0));
+    let d = h.app.dialog.as_ref().unwrap();
+    let Kind::SetPivot(form) = &d.kind else { panic!("not Set Pivot: {:?}", d.kind) };
+    assert_eq!(form.at, ["20 mm", "15 mm", "10 mm"], "the fields show the point picked");
+
+    // Dragging the triad's X arrow from there moves X alone and takes the pick back.
+    let mut d = d.clone();
+    let along = |x: f64, started, done| crate::gizmo::Drag {
+        handle: crate::gizmo::Handle::Axis(0),
+        change: Change::Translate(Vec3::new(x, 0.0, 0.0)),
+        started,
+        done,
+    };
+    let grid = solidcraft_engine::view::GridDrawContext::default();
+    crate::placed_pivot::drag(&h.app, &mut d, along(5.0, true, false), grid);
+    crate::placed_pivot::drag(&h.app, &mut d, along(10.0, false, true), grid);
+    near(crate::placed_pivot::place(&h.app, &d).unwrap(), Vec3::new(30.0, 15.0, 10.0));
+    assert!(d.inputs[0].items.is_empty(), "the pivot is no longer where the point was picked");
+
+    h.app.dialog = Some(d);
+    h.frames(2);
+    h.step(&json!({"key": "Enter"})).unwrap();
+    h.frames(2);
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.status);
+    near(h.app.session.pivot.unwrap(), Vec3::new(30.0, 15.0, 10.0));
+    assert_eq!(h.app.session.doc.features.len(), steps, "the pivot is no feature");
+}
+
+/// Every dialog that follows the Snap To switches shows them, and the two that can use the placed
+/// pivot show Use Pivot, which a click unticks.
+#[test]
+fn the_dialogs_show_the_snap_choices_and_use_pivot() {
+    for (command, snaps) in [
+        ("solid.move", true),
+        ("view.set_pivot", true),
+        ("solid.align", true),
+        ("solid.box", true),
+        ("solid.sphere", true),
+        ("solid.scale", false),
+        ("solid.cylinder", false),
+    ] {
+        let mut h = box_with_a_placed_pivot();
+        h.app.start(command);
+        h.frames(3);
+        assert_eq!(crate::snap_to::applies(h.app.dialog.as_ref().unwrap()), snaps, "{command}");
+        assert_eq!(crate::scenario::handle_at("dialog:section:ui.snap_to").is_some(), snaps, "{command}");
+        if matches!(command, "solid.move" | "solid.scale") {
+            assert!(crate::placed_pivot::used(&h.app, h.app.dialog.as_ref().unwrap()).is_some(), "{command}: ticked to begin with");
+            h.step(&json!({"widget": "Use pivot"})).unwrap();
+            h.frames(2);
+            assert!(crate::placed_pivot::used(&h.app, h.app.dialog.as_ref().unwrap()).is_none(), "{command}");
+        }
+    }
+}
+
+/// The Snap To switches rule what a hover offers in the dialogs that show them, and nothing
+/// anywhere else: with Centres off a hole's rim no longer wakes its centre for Move.
+#[test]
+fn snap_to_switches_rule_the_points_a_hover_offers() {
+    use solidcraft_engine::snap::SnapKind;
+    let kinds = |h: &crate::scenario::Harness| h.app.viewport.woken.points.iter().map(|p| p.kind).collect::<Vec<_>>();
+    let mut h = holed_plate_picking_from();
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    assert!(kinds(&h).contains(&SnapKind::Centre), "every kind is on to begin with: {:?}", kinds(&h));
+
+    let mut h = holed_plate_picking_from();
+    h.app.preferences.snap_centres = false;
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    assert!(!kinds(&h).contains(&SnapKind::Centre), "{:?}", kinds(&h));
+    h.step(&json!({ "move": { "world": [20, 0, 10] } })).unwrap();
+    assert!(kinds(&h).contains(&SnapKind::Middle), "the other kinds stay: {:?}", kinds(&h));
+    for kind in [SnapKind::Centre, SnapKind::Middle, SnapKind::FaceCentre, SnapKind::Vertex] {
+        assert_eq!(crate::snap_to::takes(&h.app, kind), kind != SnapKind::Centre);
+    }
+    h.app.dialog = None;
+    assert!(crate::snap_to::takes(&h.app, SnapKind::Centre), "only the dialogs with the section follow it");
+}
+
+/// With Corners off a click on a corner takes the edge or face there, not the vertex.
+#[test]
+fn corners_off_picks_what_is_under_the_corner() {
+    for corners in [true, false] {
+        let mut h = holed_plate_picking_from();
+        h.app.preferences.snap_corners = corners;
+        h.step(&json!({ "click": { "world": [60, 0, 10] } })).unwrap();
+        let from = &h.app.dialog.as_ref().unwrap().inputs[1].items;
+        let vertex = matches!(from.as_slice(), [Sel::Vertex { .. }]);
+        assert_eq!(vertex, corners, "{from:?}");
+    }
+}
+
+/// A Free Move dialog on a 20 mm cube at the origin, seen from the top, with a second box (60, 5)
+/// to (80, 25) beside it.
+fn two_boxes_in_free_move() -> crate::scenario::Harness {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [60, 5, 0], "body_name": "Other", "operation": "new"})).unwrap();
+    h.app.cam = h.app.cam.looking_from(Vec3::Z);
+    h.app.cam.target = Vec3::new(40.0, 10.0, 10.0);
+    h.app.cam.distance = 200.0;
+    h.settle();
+    h.app.start("solid.move");
+    let mut d = h.app.dialog.clone().unwrap();
+    d.kind = kind(FREE, &h.app.session.doc);
+    d.inputs = inputs(FREE);
+    d.inputs[0].items = whole_box();
+    h.app.dialog = Some(d);
+    h.frames(3);
+    h
+}
+
+fn moved_by(h: &crate::scenario::Harness) -> Vec3 {
+    let Kind::Move { x, y, z, .. } = &h.app.dialog.as_ref().unwrap().kind else { panic!("not a move") };
+    let mm = |t: &String| crate::length_input::eval_or_zero(&h.app.session.doc, t, ValueKind::Length).unwrap();
+    Vec3::new(mm(x), mm(y), mm(z))
+}
+
+/// While Dragging: the triad's ball let go on a corner of the other box puts the cube's centre
+/// (10, 10, 10) exactly there. Off, as it starts, the same drag moves in the view plane by steps.
+#[test]
+fn a_drag_lands_on_another_bodys_corner() {
+    for on in [true, false] {
+        let mut h = two_boxes_in_free_move();
+        h.app.preferences.snap_while_dragging = on;
+        h.step(&json!({"drag": [{"gizmo": "ball"}, {"world": [60.3, 5.2, 20]}], "steps": 10})).unwrap();
+        let by = moved_by(&h);
+        if on {
+            near(by, Vec3::new(50.0, -5.0, 10.0));
+        } else {
+            assert!(by.z.abs() < 1e-6 && (by.x - 50.0).abs() < 5.0, "in the plane of the view: {by:?}");
+        }
+    }
+}
+
+/// While Dragging with an arrow: only its own direction moves, level with the corner under the
+/// pointer.
+#[test]
+fn an_arrow_dragged_onto_a_corner_goes_level_with_it() {
+    let mut h = two_boxes_in_free_move();
+    h.app.preferences.snap_while_dragging = true;
+    h.step(&json!({"drag": [{"gizmo": "x"}, {"world": [60, 25, 20]}], "steps": 10})).unwrap();
+    near(moved_by(&h), Vec3::new(50.0, 0.0, 0.0));
+}
+
+/// Increments: a typed Step rules a drag; switched off, the drag is free of steps.
+#[test]
+fn increments_step_a_drag_by_the_typed_length_or_not_at_all() {
+    let grid = solidcraft_engine::view::GridDrawContext::default();
+    let mut h = two_boxes_in_free_move();
+    let on_screen = crate::canvas::snap_step(h.app.cam.half_height(), grid);
+    assert_eq!(crate::snap_to::step(&h.app, grid), Some(on_screen), "as it was: the grid's step");
+    h.app.preferences.snap_step = "7 mm".into();
+    assert_eq!(crate::snap_to::step(&h.app, grid), Some(7.0));
+    for wrong in ["-3 mm", "0", "nonsense"] {
+        h.app.preferences.snap_step = wrong.into();
+        assert_eq!(crate::snap_to::step(&h.app, grid), Some(on_screen), "{wrong}");
+    }
+    h.app.preferences.snap_step = "7 mm".into();
+    h.step(&json!({"drag": [{"gizmo": "x"}, {"gizmo": "x", "by": [20, 0, 0]}], "steps": 10})).unwrap();
+    near(moved_by(&h), Vec3::new(21.0, 0.0, 0.0));
+    h.app.preferences.snap_increments = false;
+    assert_eq!(crate::snap_to::step(&h.app, grid), None);
+}
+
 /// The prefilled Free Move angles must re-make the turn the feature stored, whatever the axis:
 /// recomposing them the way `step` does (Z, then Y, then X) gives the same rotation matrix.
 #[test]

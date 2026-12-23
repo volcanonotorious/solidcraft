@@ -8157,6 +8157,10 @@ pub struct NamedView {
     /// saved them. A view applied in another frame turns into the design's own frame.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "solidcraft_viewport::frame_or_none")]
     pub frame: Option<solidcraft_viewport::ViewFrame>,
+    /// The pivot placed with `view.set_pivot` when the view was saved, a world point in mm (#18124):
+    /// restoring the view places it again. None: the view leaves the pivot as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<cad_values::Vec3>,
 }
 
 /// A named selection (#18716): what was selected, kept under a name to select again in one

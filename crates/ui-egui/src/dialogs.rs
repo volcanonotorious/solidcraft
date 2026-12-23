@@ -702,6 +702,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             SaveMesh(crate::dialogs_save_mesh::SaveMesh),
             /// The Custom View Navigator panel (`view_gizmo`): the app's navigator, not the design.
             ViewNavigator(crate::view_gizmo::Form),
+            /// Set Pivot (`placed_pivot`): a point of the view, not the design (#18124).
+            SetPivot(crate::placed_pivot::Form),
             UrdfExport(crate::dialogs_urdf::UrdfExport),
             /// File › Export SDF Model… (`dialogs_sdf`).
             SdfExport(crate::dialogs_sdf::SdfExport),
@@ -2044,6 +2046,7 @@ impl Dialog {
                     .or_else(|| crate::dialogs_save_mesh::start(app, id))
                     .or_else(|| crate::dialogs_view_dxf::start(app, id))
                     .or_else(|| crate::view_gizmo::start(app, id))
+                    .or_else(|| crate::placed_pivot::start(app, id))
                     .or_else(|| crate::dialogs_plastic::start(app, id))
                     .or_else(|| crate::dialogs_frame::start(app, id))
                     .or_else(|| crate::dialogs_shaft_spline::start(app, id))
@@ -5282,6 +5285,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::Package(_) => "cmd.file.package",
         Kind::ViewDxf { .. } => "Export Current View as DXF",
         Kind::ViewNavigator(_) => "CUSTOM VIEW NAVIGATOR",
+        Kind::SetPivot(_) => "cmd.view_set_pivot",
         Kind::InsertDrawing(p) => crate::dialogs_insert_drawing::title(p),
         Kind::InsertAirfoil(_) => crate::dialogs_insert_airfoil::title(),
         Kind::Gear(g) => crate::dialogs_gear::title(g),
@@ -12271,8 +12275,8 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             put_bodies_and_features(&mut p, sels(d, 0), "bodies", "body_features", None);
             // What it scales about is saved as a reference, found again each time the design
             // updates, so it follows the features before it: the picked base point; else what an
-            // edited Scale keeps (from `extra`); else the bodies' centre, so a new Scale grows
-            // them in place, not away from the origin. A face stands for its centre: a hole's or
+            // edited Scale keeps (from `extra`); else the placed pivot; else the bodies' centre, so a
+            // new Scale grows them in place, not away from the origin. A face stands for its centre: a hole's or
             // shaft's round end, a flat face's middle. A pick that gives no point (a sphere's or
             // torus's face) is refused, not swapped for another point the user didn't pick.
             match sels(d, 1).first() {
@@ -12287,7 +12291,11 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                     }
                 }
                 None if d.extra.contains_key("origin") || d.extra.contains_key("about") => {}
-                None => p["about"] = json!("centre"),
+                // The placed pivot (#18124) is a fixed point.
+                None => match crate::placed_pivot::used(app, d) {
+                    Some(at) => p["origin"] = json!(<[f64; 3]>::from(at)),
+                    None => p["about"] = json!("centre"),
+                },
             }
             ("solid.scale", p)
         }
@@ -12827,6 +12835,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         | Kind::InsertDesign(_) => {
             return Ok(Vec::new());
         }
+        Kind::SetPivot(_) => return crate::placed_pivot::commands(app, d),
         Kind::InsertDrawing(p) => return crate::dialogs_insert_drawing::commands(p),
         Kind::InsertAirfoil(a) => return crate::dialogs_insert_airfoil::commands(a),
         Kind::Gear(g) => return crate::dialogs_gear::commands(g),
