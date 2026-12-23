@@ -3850,7 +3850,12 @@ fn paint_badge_row(
         painter.rect_stroke(badge, rounding, Stroke::new(1.0, tk.accent), egui::StrokeKind::Inside);
         match icon {
             Some(icon) => crate::icons::paint_accented(painter, badge.shrink(2.0 * scale), icon, None, 1.0),
-            None if label == LOCK_BADGE => crate::ui_kit::icons::glyphs::badge(painter, badge.shrink(3.0 * scale), "lock", tk.accent),
+            None if label == LOCK_BADGE => {
+                // The kit's padlock is drawn for a box of about this size.
+                let side = (glyph - 2.0).min(12.0);
+                let at = egui::Rect::from_center_size(badge.center(), egui::vec2(side, side));
+                crate::ui_kit::icons::glyphs::badge(painter, at, "lock", tk.accent);
+            }
             None => {
                 painter.text(badge.center(), egui::Align2::CENTER_CENTER, label, font.clone(), tk.accent);
             }
