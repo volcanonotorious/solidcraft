@@ -25,6 +25,8 @@
 //! | Rust       | What                                                                  |
 //! |------------|-----------------------------------------------------------------------|
 //! | [`plan`]   | each such vertex of the picked edges, and the turn each picked edge is built in |
+//! | [`plan_run_on`] | the same where two picked edges run on into each other |
+//! | [`plan_ordered`] | the turns where the caller knows which of two rounds goes first |
 //!
 //! **What is planned.** A vertex of exactly five edges, each between two faces and none
 //! closed, two of them picked. The two picked edges are convex, share one face (`F`) and run
@@ -547,21 +549,11 @@ fn run_on_at(
     Ok(angle(d1, -d2) < tangent)
 }
 
-/// The vertices of the edges `picked` that `at` plans (it is given the vertex and the two
-/// picked edges that end there), and the turn each picked edge is built in: the chains
-/// coloured over the planned vertices (module docs, "The turns").
-fn plan_with(
-    k: &Kernel,
-    b: &mut Brep,
-    picked: &[EdgeId],
-    tangent: f64,
-    mut at: impl FnMut(&Kernel, &mut Brep, VertexId, EdgeId, EdgeId) -> Result<bool>,
-) -> Result<Option<PinchedWall>> {
-    k.check_cancelled(OP)?;
-    if picked.len() < 2 || !(tangent > 0.0 && tangent < std::f64::consts::FRAC_PI_2) {
-        return Ok(None);
-    }
-    // each vertex of the picked edges, with the picked edges that end there
+/// Each vertex of the edges `picked`, with the places of the picked edges that end there.
+///
+/// # Errors
+/// Failures reading the edges' vertices.
+fn picked_at_vertices(b: &Brep, picked: &[EdgeId]) -> Result<Vec<(VertexId, Vec<usize>)>> {
     let mut at_vertex: Vec<(VertexId, Vec<usize>)> = Vec::new();
     for (i, &e) in picked.iter().enumerate() {
         let (start, end) = edge::start_end_vertices(b, e)?;
@@ -576,6 +568,110 @@ fn plan_with(
             }
         }
     }
+    Ok(at_vertex)
+}
+
+/// The chain each of `count` picked edges is in, by the place of one edge of it: picked edges
+/// joined at every vertex of `at_vertex` that is not `split`.
+fn chains_split_at(
+    at_vertex: &[(VertexId, Vec<usize>)],
+    count: usize,
+    split: impl Fn(VertexId) -> bool,
+) -> Vec<usize> {
+    let mut chain_of: Vec<usize> = (0..count).collect();
+    for (v, ends) in at_vertex {
+        if split(*v) {
+            continue;
+        }
+        let Some(&head) = ends.first() else {
+            continue;
+        };
+        let to = chain_of.get(head).copied().unwrap_or(head);
+        for &i in ends {
+            let from = chain_of.get(i).copied().unwrap_or(i);
+            for c in &mut chain_of {
+                if *c == from {
+                    *c = to;
+                }
+            }
+        }
+    }
+    chain_of
+}
+
+/// (#35929) The turn each of the edges `picked` is built in where, at some vertices, one round has
+/// to be built before the one beside it: `ordered` holds the two picked edges at each such vertex
+/// by their places, the one to build first, first (`FilletSession::creases_leaving_rounds`).
+/// Picked edges that share any other vertex are built in one turn, and each chain takes the first
+/// turn after those of every chain that has to come before it. `None` where `ordered` is empty, a
+/// pair shares no vertex, or no order holds (a chain would have to be built before itself).
+///
+/// # Errors
+/// Cancellation, and failures reading the edges' vertices.
+pub fn plan_ordered(
+    k: &Kernel,
+    b: &Brep,
+    picked: &[EdgeId],
+    ordered: &[[usize; 2]],
+) -> Result<Option<Vec<usize>>> {
+    k.check_cancelled(OP)?;
+    if ordered.is_empty() {
+        return Ok(None);
+    }
+    let at_vertex = picked_at_vertices(b, picked)?;
+    let holds = |ends: &[usize], pair: &[usize; 2]| pair.iter().all(|i| ends.contains(i));
+    if ordered
+        .iter()
+        .any(|pair| !at_vertex.iter().any(|(_, ends)| holds(ends, pair)))
+    {
+        return Ok(None);
+    }
+    let chain_of = chains_split_at(&at_vertex, picked.len(), |v| {
+        at_vertex
+            .iter()
+            .any(|(x, ends)| *x == v && ordered.iter().any(|pair| holds(ends, pair)))
+    });
+    let chain = |i: usize| chain_of.get(i).copied().unwrap_or(i);
+    // each chain's turn, raised past those of the chains before it until all hold: as many
+    // passes as there are chains settle any order that holds
+    let mut turn_of_chain = vec![0_usize; picked.len()];
+    for _ in 0..=picked.len() {
+        let mut settled = true;
+        for &[first, then] in ordered {
+            let after = turn_of_chain.get(chain(first)).map_or(0, |t| t + 1);
+            if let Some(turn) = turn_of_chain.get_mut(chain(then)) {
+                if *turn < after {
+                    *turn = after;
+                    settled = false;
+                }
+            }
+        }
+        if settled {
+            return Ok(Some(
+                (0..picked.len())
+                    .map(|i| turn_of_chain.get(chain(i)).copied().unwrap_or(0))
+                    .collect(),
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// The vertices of the edges `picked` that `at` plans (it is given the vertex and the two
+/// picked edges that end there), and the turn each picked edge is built in: the chains
+/// coloured over the planned vertices (module docs, "The turns").
+fn plan_with(
+    k: &Kernel,
+    b: &mut Brep,
+    picked: &[EdgeId],
+    tangent: f64,
+    mut at: impl FnMut(&Kernel, &mut Brep, VertexId, EdgeId, EdgeId) -> Result<bool>,
+) -> Result<Option<PinchedWall>> {
+    k.check_cancelled(OP)?;
+    if picked.len() < 2 || !(tangent > 0.0 && tangent < std::f64::consts::FRAC_PI_2) {
+        return Ok(None);
+    }
+    let at_vertex = picked_at_vertices(b, picked)?;
     let mut pinches = Vec::new();
     for (v, ends) in &at_vertex {
         k.check_cancelled(OP)?;
@@ -596,25 +692,9 @@ fn plan_with(
     if pinches.is_empty() {
         return Ok(None);
     }
-    // the chains: picked edges joined at every vertex that is not planned
-    let mut chain_of: Vec<usize> = (0..picked.len()).collect();
-    for (v, ends) in &at_vertex {
-        if pinches.iter().any(|p| p.vertex == *v) {
-            continue;
-        }
-        let Some(&head) = ends.first() else {
-            continue;
-        };
-        let to = chain_of.get(head).copied().unwrap_or(head);
-        for &i in ends {
-            let from = chain_of.get(i).copied().unwrap_or(i);
-            for c in &mut chain_of {
-                if *c == from {
-                    *c = to;
-                }
-            }
-        }
-    }
+    let chain_of = chains_split_at(&at_vertex, picked.len(), |v| {
+        pinches.iter().any(|p| p.vertex == v)
+    });
     let chain = |i: usize| chain_of.get(i).copied().unwrap_or(i);
     // two turns: the chains coloured over the planned vertices, breadth first
     let mut turn_of_chain: Vec<Option<usize>> = vec![None; picked.len()];

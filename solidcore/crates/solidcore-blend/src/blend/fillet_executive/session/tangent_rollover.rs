@@ -1669,7 +1669,7 @@ fn sides_wholly_off(
         } else {
             copy_of(&mut copy, target)?
         };
-        super::trace_reach::extend_trace_to_its_rails(k, on, solver)?;
+        super::trace_reach::extend_trace_to_its_rails(k, on, solver, &[])?;
     }
     // the ball's own sections, solved one at a time while a side with candidates may still
     // have its contact off its face at every one

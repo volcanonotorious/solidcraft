@@ -1,0 +1,1 @@
+blend: a round alone at a vertex of four or more edges runs on until it leaves the body, and a narrow round ends on a wider one beside it there (#35929)

@@ -87,6 +87,23 @@ pub(crate) struct EndFaceMitre {
     pub wall_rails: [usize; 2],
 }
 
+/// Why [`place_crease_end`] refuses the corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CreaseEndRefusal {
+    /// The step it is refused at.
+    pub step: CornerStep,
+    /// At [`CornerStep::EndFaceMitreCreaseLeavesRound`], which of the corner's two rounds
+    /// ([`EndFaceRing::blended`]) the crease leaves: the narrower one there, which ends on the
+    /// other, and the other runs on past it.
+    pub leaves: Option<usize>,
+}
+
+impl From<CornerStep> for CreaseEndRefusal {
+    fn from(step: CornerStep) -> Self {
+        Self { step, leaves: None }
+    }
+}
+
 /// The typed refusal of the mitre at `step` ([`BlendFailure::CornerUnbuildable`]).
 #[track_caller]
 pub(crate) fn refused(op: &'static str, step: CornerStep) -> SolidError {
@@ -449,15 +466,15 @@ fn rail_end_on_side_edge(
 /// rounds are traced and P, A and B are placed, as the common point of the two rounds'
 /// surfaces and the end face's nearest the vertex ([`common_point`]). The mitre and both end
 /// ribs are then built between placed ends, from the one Q. Nothing where the corner is not
-/// this mitre or Q is placed already; `Some(step)` where the corner is refused at `step`,
-/// each decided from its own geometry, in this order:
+/// this mitre or Q is placed already; `Some` where the corner is refused, each step decided
+/// from its own geometry, in this order:
 ///
 /// - a rail end not found on its side edge's own span
 ///   ([`CornerStep::EndFaceMitreRailMissesSideEdge`]);
 /// - a round's rail on its other face meeting the other round's surface, at their crossing
 ///   nearest the vertex, inside that face:
 ///   the crease crosses that rail there, short of the end face
-///   ([`CornerStep::EndFaceMitreCreaseLeavesRound`]);
+///   ([`CornerStep::EndFaceMitreCreaseLeavesRound`], with that round);
 /// - no common point found ([`CornerStep::EndFaceMitreCreaseEndNotFound`]: not found is
 ///   not a decision about the rounds);
 /// - a common point not inside the end face, not strictly inside both rounds' surfaces or
@@ -479,7 +496,7 @@ pub(crate) fn place_crease_end(
     pseudo: &mut FilletBrep,
     corner: &FilletCorner,
     extended_surfaces: &BTreeMap<FaceId, Surface>,
-) -> Result<Option<CornerStep>> {
+) -> Result<Option<CreaseEndRefusal>> {
     let Some(EndFaceMitre { ring, wall_rails }) = corner.end_face_mitre else {
         return Ok(None);
     };
@@ -503,7 +520,7 @@ pub(crate) fn place_crease_end(
     }
     for (rail_end, side) in [a, b].into_iter().zip(ring.sides) {
         if !rail_end_on_side_edge(k, target, pseudo, rail_end, side, corner.approx_tol_3d)? {
-            return Ok(Some(CornerStep::EndFaceMitreRailMissesSideEdge));
+            return Ok(Some(CornerStep::EndFaceMitreRailMissesSideEdge.into()));
         }
     }
     if !pseudo.fillet_vertex(p)?.is_processed() {
@@ -552,16 +569,20 @@ pub(crate) fn place_crease_end(
         let rounds = [round(g0)?, round(g1)?];
         // the crease is on both rounds: where one's rail on its other face meets the other
         // round inside that face, the crease crosses that rail there, before the end face
-        for (((g, side), wall), other) in geoms
+        for (i, (((g, side), wall), other)) in geoms
             .into_iter()
             .zip(wall_rails)
             .zip(ring.walls)
             .zip([rounds[1], rounds[0]])
+            .enumerate()
         {
             let rail = rail_on_wall(g, side)?;
             if let Some((_, at)) = rail_crossing_nearest(k, rail, other, near, tol)? {
                 if inside_face(k, target, wall, at)? {
-                    return Ok(Some(CornerStep::EndFaceMitreCreaseLeavesRound));
+                    return Ok(Some(CreaseEndRefusal {
+                        step: CornerStep::EndFaceMitreCreaseLeavesRound,
+                        leaves: Some(i),
+                    }));
                 }
             }
         }
@@ -581,7 +602,7 @@ pub(crate) fn place_crease_end(
         domains,
     }) = found
     else {
-        return Ok(Some(CornerStep::EndFaceMitreCreaseEndNotFound));
+        return Ok(Some(CornerStep::EndFaceMitreCreaseEndNotFound.into()));
     };
     let [uv0, uv1] = uvs;
     let [d0, d1] = domains;
@@ -592,7 +613,7 @@ pub(crate) fn place_crease_end(
         || (point - at_p).dot(near - at_p) <= 0.0
         || !inside_face(k, target, ring.end_face, point)?
     {
-        return Ok(Some(CornerStep::EndFaceMitreCreaseEndOffEndFace));
+        return Ok(Some(CornerStep::EndFaceMitreCreaseEndOffEndFace.into()));
     }
     pseudo.set_vertex_point(q, point)?;
     pseudo

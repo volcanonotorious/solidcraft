@@ -81,7 +81,8 @@ use solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
 use solidcore::blend::fillet_solver::p5::is_concave_edge;
 use solidcore::blend::fit_search::candidate_under;
 use solidcore::blend::pinched_wall::{
-    plan as pinched_wall_plan, plan_run_on as run_on_step_plan, PinchedWall,
+    plan as pinched_wall_plan, plan_ordered as ordered_plan, plan_run_on as run_on_step_plan,
+    PinchedWall,
 };
 use solidcore::blend::round_room::rounds_cross;
 use solidcore::blend::seam_pieces::{
@@ -591,6 +592,44 @@ struct Stopped {
     crossing: Vec<EdgeId>,
     /// The kernel's `FilletSession::bands_meeting_at_free_ends` (#19967), for chamfers.
     meeting: Vec<EdgeId>,
+    /// The kernel's `FilletSession::creases_leaving_rounds` (#35929).
+    leaving: Vec<EdgeId>,
+}
+
+/// The pairs of asked edges, by their places in the asking, whose blends a refused session noted
+/// can be built one after the other.
+#[derive(Clone, Default)]
+struct NotedPairs {
+    /// The pairs whose bands cross only past free ends of their edges, or meet near them
+    /// ([`Stopped::crossing`], [`Stopped::meeting`]): built in either order
+    /// ([`crossing_in_turns`]).
+    crossing: Vec<[usize; 2]>,
+    /// The pairs whose crease leaves the second's round before the face it would end on
+    /// ([`Stopped::leaving`]): built in this order ([`leaving_in_turns`]).
+    leaving: Vec<[usize; 2]>,
+}
+
+impl NotedPairs {
+    /// Nothing noted.
+    fn clear(&mut self) {
+        self.crossing.clear();
+        self.leaving.clear();
+    }
+
+    /// Notes what `stopped` holds of `crossing` (its crossing or its meeting pairs) and of its
+    /// leaving pairs, by the edges' places in `asked`.
+    fn note(&mut self, crossing: &[EdgeId], leaving: &[EdgeId], asked: &[EdgeId]) {
+        let places = |pairs: &[EdgeId]| -> Vec<[usize; 2]> {
+            let at = |e: &EdgeId| asked.iter().position(|a| a == e);
+            let (pairs, _) = pairs.as_chunks::<2>();
+            pairs
+                .iter()
+                .filter_map(|[x, y]| Some([at(x)?, at(y)?]))
+                .collect()
+        };
+        self.crossing.extend(places(crossing));
+        self.leaving.extend(places(leaving));
+    }
 }
 
 /// The kernel's reason for a blend too large, as ops names it; `None` for the reasons it does
@@ -2010,6 +2049,7 @@ fn pass_on(
                     }
                     stopped.crossing = s.bands_crossing_past_ends().to_vec();
                     stopped.meeting = s.bands_meeting_at_free_ends().to_vec();
+                    stopped.leaving = s.creases_leaving_rounds().to_vec();
                     // (#24996) rounds on one surface whose run-ons the merge could not take
                     // together, built in turns as crossing bands are
                     for pair in s.run_ons_along_rails().chunks(2) {
@@ -2408,7 +2448,7 @@ fn mixed_saddle_passes(
     options: BlendOptions,
     expect: Expect,
     dropped: &mut [bool],
-    crossing: &mut Vec<[usize; 2]>,
+    noted: &mut NotedPairs,
     trim: &ConcaveTrim,
     planner: SaddlePlanner,
 ) -> solidcore::Result<Option<Result<Blended>>> {
@@ -2506,7 +2546,7 @@ fn mixed_saddle_passes(
     if outer_log.is_some() {
         k.blend_face_log = Some(BlendFaceLog::default());
     }
-    let mut pass2_crossing = Vec::new();
+    let mut pass2_noted = NotedPairs::default();
     let pass2_res = blend_on_body_inner(
         k,
         b,
@@ -2518,7 +2558,7 @@ fn mixed_saddle_passes(
         &[],
         Corners::Filled,
         options,
-        &mut pass2_crossing,
+        &mut pass2_noted,
         Some(expect),
         false,
         trim,
@@ -2526,11 +2566,16 @@ fn mixed_saddle_passes(
     let pass2_log = std::mem::replace(&mut k.blend_face_log, outer_log);
     let pass2 = pass2_res?;
     let surviving_first = take_first_pass_faces(b)?;
-    for [a, z] in pass2_crossing {
-        if let (Some(Some(oa)), Some(Some(oz))) =
-            (pass2_origin.get(a).copied(), pass2_origin.get(z).copied())
-        {
-            crossing.push([oa, oz]);
+    for (from, to) in [
+        (&pass2_noted.crossing, &mut noted.crossing),
+        (&pass2_noted.leaving, &mut noted.leaving),
+    ] {
+        for &[a, z] in from {
+            if let (Some(Some(oa)), Some(Some(oz))) =
+                (pass2_origin.get(a).copied(), pass2_origin.get(z).copied())
+            {
+                to.push([oa, oz]);
+            }
         }
     }
     let pass2_blended = match pass2 {
@@ -4222,7 +4267,7 @@ fn blend_routes(
             Ok(None) | Err(_) => {}
         }
     }
-    let mut crossing = Vec::new();
+    let mut noted = NotedPairs::default();
     // whether a session built an Auto turn other than as the Mitre: where none did, the blend
     // with Auto's turns mitred is the one already refused, and is not built again (T-5606)
     let auto_turn_asked = std::cell::Cell::new(false);
@@ -4240,7 +4285,7 @@ fn blend_routes(
             setbacks,
             corners,
             options,
-            &mut crossing,
+            &mut noted,
             &auto_turn_asked,
             &met_a_turn,
             split,
@@ -4264,7 +4309,7 @@ fn blend_routes(
                 && !matches!(mitred, Error::Cancelled | Error::OutOfFuel { .. }) =>
         {
             let (auto, auto_edges) = mitre_first_as(turn, edge_turns, Turn::Auto);
-            let mitre_crossing = std::mem::take(&mut crossing);
+            let mitre_noted = std::mem::take(&mut noted);
             match crate::attempts::run("ops.blend.mitre_first_to_auto", || {
                 blend_session(
                     body,
@@ -4279,7 +4324,7 @@ fn blend_routes(
                         turn: auto,
                         ..options
                     },
-                    &mut crossing,
+                    &mut noted,
                     &auto_turn_asked,
                     &met_a_turn,
                     split,
@@ -4288,7 +4333,7 @@ fn blend_routes(
                 Ok(made) => Ok(made),
                 Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => Err(e),
                 Err(swept) => {
-                    crossing = mitre_crossing;
+                    noted = mitre_noted;
                     Err(larger_fit(mitred, swept))
                 }
             }
@@ -4349,7 +4394,7 @@ fn blend_routes(
                         group: et.group,
                     })
                     .collect();
-                crossing.clear();
+                noted.clear();
                 let mut tried = crate::attempts::begin("ops.blend.auto_to_mitre");
                 tried.note("cutoff", &format_args!("{cutoff:?}"));
                 let session = blend_session(
@@ -4362,7 +4407,7 @@ fn blend_routes(
                     setbacks,
                     corners,
                     mitred,
-                    &mut crossing,
+                    &mut noted,
                     &std::cell::Cell::new(false),
                     &std::cell::Cell::new(false),
                     split,
@@ -4448,6 +4493,39 @@ fn blend_routes(
                 }
                 // a vertex whose plan cannot be read: the kernel's refusal stands
                 Ok(None) | Err(_) => Err(refused),
+            }
+        }
+        other => other,
+    };
+    let blended = match blended {
+        // (not upstream, #35929) blends refused at a vertex of four edges because the crease of
+        // two leaves one of them short of the face it would end on: in turns, in the order the
+        // kernel names
+        Err(refused @ Error::CornerUnsupported { .. })
+            if in_turn == InTurn::No
+                && corners == Corners::Filled
+                && setbacks.is_empty()
+                && !noted.leaving.is_empty() =>
+        {
+            let asked = Asked {
+                order,
+                edges,
+                each: &each,
+                edge_turns,
+                split,
+            };
+            let note = crate::session::note();
+            match crate::attempts::run_opt("ops.blend.leaving_in_turns", || {
+                leaving_in_turns(body, asked, kind, options, &noted.leaving)
+            }) {
+                Ok(Some(made)) => return Ok(made),
+                Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                    return Err(e);
+                }
+                Ok(None) | Err(_) => {
+                    crate::session::note_back(note);
+                    Err(refused)
+                }
             }
         }
         other => other,
@@ -4659,7 +4737,7 @@ fn blend_routes(
             let in_turns = in_turn == InTurn::No
                 && matches!(kind, Blend::Round | Blend::Chamfer)
                 && corners == Corners::Filled
-                && !crossing.is_empty();
+                && !noted.crossing.is_empty();
             if in_turns {
                 let asked = Asked {
                     order,
@@ -4669,7 +4747,7 @@ fn blend_routes(
                     split,
                 };
                 match crate::attempts::run_opt("ops.blend.crossing_in_turns", || {
-                    crossing_in_turns(body, asked, kind, options, &crossing)
+                    crossing_in_turns(body, asked, kind, options, &noted.crossing)
                 }) {
                     Ok(Some(made)) => return Ok(made),
                     Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
@@ -4929,6 +5007,82 @@ fn crossing_in_turns(
         }
     }
     Ok(None)
+}
+
+/// (#35929) The blends of `asked` built in turns where at a vertex of four edges the crease of
+/// two of them leaves one before it reaches the face between the two edges not blended
+/// (`leaving`, each pair by its places in `asked.edges`, the blend the other ends on first): a
+/// drafted hexagon's corner edge and the edge its two halves meet in, where the corner's band is
+/// by far the wider. Together they would need a corner that ends on two faces, which the Mitre
+/// turn does not build. Built in this order the first runs on past the vertex as the End of one
+/// edge does there, and the second, on what it left, ends on its face: `body` less what both
+/// take off, as their mitre would leave it.
+///
+/// The turns are the kernel's ([`ordered_plan`]): the edges that share any other vertex go
+/// together, each chain after those it ends on. The edges are found again by their tags
+/// ([`in_turns`], `options` the options of every turn). `body` takes the result only if nothing
+/// has opened it to change meanwhile. `None`, `body` untouched, where an asked edge is not found
+/// again, no order holds or a turn is refused.
+///
+/// # Errors
+/// The kernel's errors from the plan, tagging and reading the copies; a turn's cancellation;
+/// [`Error::ChangedMeanwhile`], `body` as the other call left it, where another call changed
+/// `body` while the turns were built.
+fn leaving_in_turns(
+    body: &Body,
+    asked: Asked<'_>,
+    kind: Blend,
+    options: BlendOptions,
+    leaving: &[[usize; 2]],
+) -> Result<Option<Blended>> {
+    let Asked {
+        order,
+        edges,
+        each,
+        edge_turns,
+        split,
+    } = asked;
+    let Some(places) = native_places(body, order, edges)? else {
+        return Ok(None);
+    };
+    let planned = with_body("blend_in_turns", body, |k, b| {
+        let native = b.edge_list().to_vec();
+        let picked: Option<Vec<EdgeId>> = places.iter().map(|&p| native.get(p).copied()).collect();
+        let Some(picked) = picked else {
+            return Ok(Ok::<_, Error>(None));
+        };
+        Ok(Ok(ordered_plan(k, b, &picked, leaving)?))
+    })??;
+    let Some(turn_of) = planned else {
+        return Ok(None);
+    };
+    let turns = turn_of.iter().max().map_or(0, |&t| t + 1);
+    let turn_of: Vec<Option<usize>> = turn_of.into_iter().map(Some).collect();
+    let sequence: Vec<usize> = (0..turns).collect();
+    let turned = Turned {
+        places: &places,
+        turn_of: &turn_of,
+        build: TurnBuild::Blend {
+            kind,
+            each,
+            edge_turns,
+            options,
+            split,
+        },
+        caps: None,
+        whole: false,
+    };
+    let Some((out, made, seen)) = in_turns(body, turned, &sequence)? else {
+        return Ok(None);
+    };
+    if !body.take_from_unchanged(&out, seen) {
+        return Err(Error::ChangedMeanwhile);
+    }
+    Ok(Some(Blended {
+        dropped: vec![false; edges.len()],
+        holes: Vec::new(),
+        made,
+    }))
 }
 
 /// (#26813) The rounds of `asked` built in two steps where their chain passes a vertex at
@@ -5984,7 +6138,7 @@ fn full_round_in_turns(
     }
 }
 
-/// [`blend_impl`]'s kernel session on `body`; `crossing` as [`blend_on_body`] fills it.
+/// [`blend_impl`]'s kernel session on `body`; `noted` as [`blend_on_body`] fills it.
 #[allow(clippy::too_many_arguments)]
 fn blend_session(
     body: &Body,
@@ -5996,16 +6150,15 @@ fn blend_session(
     setbacks: &[SetBack],
     corners: Corners,
     options: BlendOptions,
-    crossing: &mut Vec<[usize; 2]>,
+    noted: &mut NotedPairs,
     auto_turn_asked: &std::cell::Cell<bool>,
     met_a_turn: &std::cell::Cell<bool>,
     split: SplitEnds,
 ) -> Result<Blended> {
-    let run = |crossing: &mut Vec<[usize; 2]>, trim: &ConcaveTrim| {
+    let run = |noted: &mut NotedPairs, trim: &ConcaveTrim| {
         let ran = with_body("blend", body, |k, b| {
             blend_session_on(
-                k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, crossing,
-                trim,
+                k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, noted, trim,
             )
         });
         if trim.auto_turn_asked.get() {
@@ -6029,7 +6182,7 @@ fn blend_session(
     }
     let trim = ConcaveTrim::on().overflowing(overflow).splitting(split);
     let tried = crate::attempts::begin("ops.session.run");
-    let first = run(crossing, &trim);
+    let first = run(noted, &trim);
     tried.end(&first);
     match first {
         // A concave round trimmed by the walls past its face's convex rims (keep-surface
@@ -6037,10 +6190,10 @@ fn blend_session(
         // trim on the untouched `body`, so it is refused as before the trim, never worse (a
         // named size, not a bare failure).
         Err(e) if trim.taken.get() && !matches!(e, Error::Cancelled | Error::OutOfFuel { .. }) => {
-            crossing.clear();
+            noted.clear();
             crate::attempts::run("ops.session.untrimmed_retry", || {
                 run(
-                    crossing,
+                    noted,
                     &ConcaveTrim::with(false)
                         .overflowing(overflow)
                         .splitting(split),
@@ -6064,12 +6217,12 @@ fn blend_session_on(
     setbacks: &[SetBack],
     corners: Corners,
     options: BlendOptions,
-    crossing: &mut Vec<[usize; 2]>,
+    noted: &mut NotedPairs,
     trim: &ConcaveTrim,
 ) -> solidcore::Result<Result<Blended>> {
     with_made_faces(k, b, |k, b| {
         blend_on_body(
-            k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, crossing, trim,
+            k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, noted, trim,
         )
     })
 }
@@ -6179,7 +6332,7 @@ fn curved_rim_in_passes(
                 options,
                 expect,
                 &mut dropped,
-                &mut Vec::new(),
+                &mut NotedPairs::default(),
                 &trim,
                 curved_rim_plan,
             )?;
@@ -6201,9 +6354,8 @@ fn curved_rim_in_passes(
 }
 
 /// [`blend_impl`] on the kernel's body: every pass, its corners and refusals, the body
-/// finished as the result. Where the first call is refused only for bands that cross past free
-/// ends of their edges, `crossing` takes those pairs, as places in `edges`
-/// ([`Stopped::crossing`]; [`crossing_in_turns`] builds them).
+/// finished as the result. Where the first call is refused only for blends that build one after
+/// the other, `noted` takes their pairs, as places in `edges` ([`NotedPairs`]).
 #[allow(clippy::too_many_arguments)]
 fn blend_on_body(
     k: &mut Kernel,
@@ -6216,12 +6368,12 @@ fn blend_on_body(
     setbacks: &[SetBack],
     corners: Corners,
     options: BlendOptions,
-    crossing: &mut Vec<[usize; 2]>,
+    noted: &mut NotedPairs,
     trim: &ConcaveTrim,
 ) -> solidcore::Result<Result<Blended>> {
     blend_on_body_inner(
-        k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, crossing, None,
-        true, trim,
+        k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, noted, None, true,
+        trim,
     )
 }
 
@@ -6237,7 +6389,7 @@ fn blend_on_body_inner(
     setbacks: &[SetBack],
     corners: Corners,
     options: BlendOptions,
-    crossing: &mut Vec<[usize; 2]>,
+    noted: &mut NotedPairs,
     expect_override: Option<Expect>,
     allow_mixed_saddle: bool,
     trim: &ConcaveTrim,
@@ -6349,7 +6501,7 @@ fn blend_on_body_inner(
             options,
             expect,
             &mut dropped,
-            crossing,
+            noted,
             trim,
             mixed_saddle_plan,
         )? {
@@ -6426,10 +6578,8 @@ fn blend_on_body_inner(
                 Err(Refused::Error(e)) => Some(e),
             };
             if let Some(e) = refused {
-                // (#19967) for [`crossing_in_turns`]
-                let at = |e: &EdgeId| picked.iter().position(|a| a == e);
-                let (pairs, _) = stopped.meeting.as_chunks::<2>();
-                crossing.extend(pairs.iter().filter_map(|[x, y]| Some([at(x)?, at(y)?])));
+                // (#19967) for [`crossing_in_turns`], and (#35929) for [`leaving_in_turns`]
+                noted.note(&stopped.meeting, &stopped.leaving, &picked);
                 return Ok(Err(e));
             }
             return Ok(done(k, b, expect, contract)?.map(|()| Blended {
@@ -6775,11 +6925,10 @@ fn blend_on_body_inner(
         }
     }
     // blends refused only for bands that cross past free ends of their edges (#22798): the
-    // pairs, by their places in `edges`, for [`crossing_in_turns`]
+    // pairs, by their places in `edges`, for [`crossing_in_turns`]; and blends refused where the
+    // crease of two leaves one of them (#35929), for [`leaving_in_turns`]
     if !merged && made.is_err() && stopped.overflow.is_none() {
-        let at = |e: &EdgeId| asked.iter().position(|a| a == e);
-        let (pairs, _) = stopped.crossing.as_chunks::<2>();
-        crossing.extend(pairs.iter().filter_map(|[x, y]| Some([at(x)?, at(y)?])));
+        noted.note(&stopped.crossing, &stopped.leaving, &asked);
     }
     if stopped.overflow.is_some() {
         let Some(fresh) = fresh else {

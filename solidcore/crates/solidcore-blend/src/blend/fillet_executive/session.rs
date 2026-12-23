@@ -596,9 +596,110 @@ struct SessionObjects<'target> {
     run_ons_along_rails: Vec<EdgeId>,
     /// (not upstream, #19967) [`FilletSession::bands_meeting_at_free_ends`].
     bands_meeting_at_free_ends: Vec<EdgeId>,
+    /// (not upstream, #35929) [`FilletSession::creases_leaving_rounds`].
+    creases_leaving_rounds: Vec<EdgeId>,
 }
 
 impl SessionObjects<'_> {
+    /// (not upstream, #35929) Notes the rounds at corner `refused_at`, refused with `refusal`,
+    /// for [`FilletSession::creases_leaving_rounds`] where their crease leaves one of them, and
+    /// with them those of every later corner that would be refused so: a caller that builds the
+    /// rounds in turns has to split them at each of these corners. The later corners' vertices
+    /// are placed for it; one whose vertices or crease are not found is not noted, and
+    /// `executive`'s error stays as it was.
+    ///
+    /// # Errors
+    /// A cancellation.
+    fn note_creases_leaving_rounds(
+        &mut self,
+        k: &mut Kernel,
+        refused_at: usize,
+        refusal: crate::blend::blend_corner::end_face_mitre::CreaseEndRefusal,
+        executive: &mut FilletExecutive<FilletObject>,
+    ) -> Result<()> {
+        if !self.note_crease_leaving_round(refused_at, refusal)? {
+            return Ok(());
+        }
+        let noted = executive.error.clone();
+        for later in refused_at + 1..self.corners.len() {
+            k.check_cancelled("blend::fillet_executive::session::note_creases_leaving_rounds")?;
+            if self
+                .corners
+                .get(later)
+                .is_none_or(|c| c.end_face_mitre.is_none())
+            {
+                continue;
+            }
+            let Ok(id) = u32::try_from(later).map(FilletCornerId) else {
+                break;
+            };
+            let placed = match self.vertices_calculate(k, FilletObject::Corner(id), executive) {
+                Ok(()) => {
+                    let SessionObjects {
+                        target,
+                        pseudo,
+                        corners,
+                        extended_surfaces,
+                        ..
+                    } = self;
+                    let Some(corner) = corners.get(later) else {
+                        break;
+                    };
+                    crate::blend::blend_corner::end_face_mitre::place_crease_end(
+                        k,
+                        target,
+                        pseudo,
+                        corner,
+                        extended_surfaces,
+                    )
+                }
+                Err(e) => Err(e),
+            };
+            match placed {
+                Ok(Some(refusal)) => {
+                    self.note_crease_leaving_round(later, refusal)?;
+                }
+                Err(e) if e.is_cancelled() => return Err(e),
+                Ok(None) | Err(_) => {}
+            }
+        }
+        executive.error = noted;
+        Ok(())
+    }
+
+    /// (not upstream, #35929) Notes the two target edges of corner `at` for
+    /// [`FilletSession::creases_leaving_rounds`]; `false`, nothing noted, where `refusal` names no
+    /// round the crease leaves.
+    ///
+    /// # Errors
+    /// Those of the topology lookups.
+    fn note_crease_leaving_round(
+        &mut self,
+        at: usize,
+        refusal: crate::blend::blend_corner::end_face_mitre::CreaseEndRefusal,
+    ) -> Result<bool> {
+        let (Some(leaves), Some(mitre)) = (
+            refusal.leaves,
+            self.corners.get(at).and_then(|c| c.end_face_mitre),
+        ) else {
+            return Ok(false);
+        };
+        let [first, second] = mitre.ring.blended;
+        let (runs_on, ends) = if leaves == 0 {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let (Some(runs_on), Some(ends)) = (
+            crate::topology::edgeuse::p1::edge(self.target, runs_on)?,
+            crate::topology::edgeuse::p1::edge(self.target, ends)?,
+        ) else {
+            return Ok(false);
+        };
+        self.creases_leaving_rounds.extend([runs_on, ends]);
+        Ok(true)
+    }
+
     /// (not upstream, #21937) Whether the band of solver `from`, on `edge`, runs on past its
     /// end at `at` onto material it keeps: along the tangent chain of blended convex edges
     /// that go on smoothly from it there (one at each vertex; none where two do), the first
@@ -2280,6 +2381,7 @@ impl<'target> FilletSession<'target> {
                 bands_crossing_past_ends: Vec::new(),
                 run_ons_along_rails: Vec::new(),
                 bands_meeting_at_free_ends: Vec::new(),
+                creases_leaving_rounds: Vec::new(),
             },
             _gn_scope: gn_scope,
         })
@@ -3941,6 +4043,17 @@ impl<'target> FilletSession<'target> {
         &self.objects.bands_meeting_at_free_ends
     }
 
+    /// Not upstream (#35929): where a Mitre turn that ends on its end face is refused because
+    /// the rounds' crease leaves one of them short of that face
+    /// ([`CornerStep::EndFaceMitreCreaseLeavesRound`](crate::error::blend::CornerStep::EndFaceMitreCreaseLeavesRound)),
+    /// the two target edges at each such corner, two by two: the round that runs on past the
+    /// other, then the one the crease leaves. Empty otherwise. Rounded first, the former runs on
+    /// past the vertex alone; the latter, rounded on what it left, ends on its face.
+    #[must_use]
+    pub fn creases_leaving_rounds(&self) -> &[EdgeId] {
+        &self.objects.creases_leaving_rounds
+    }
+
     /// Not upstream (#24996): the pairs of blends, two by two, one of whose rails lies on the
     /// other's run-on (the part its trace extends past a free end of its edge, for the merge to
     /// cut), as on collinear edges either side of a notch rounded at one radius: the two blends
@@ -4466,14 +4579,17 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
         // then built between placed ends by their own kinds. A corner whose crease does not
         // end there is refused with the reason
         if corner.end_face_mitre.is_some() {
-            if let Some(step) = crate::blend::blend_corner::end_face_mitre::place_crease_end(
+            if let Some(refusal) = crate::blend::blend_corner::end_face_mitre::place_crease_end(
                 k,
                 target,
                 pseudo,
                 corner,
                 extended_surfaces,
             )? {
-                note_end_face_mitre_refusal(executive, target, corner.filleted_vertex(), step);
+                let step = refusal.step;
+                let vertex = corner.filleted_vertex();
+                self.note_creases_leaving_rounds(k, id.0 as usize, refusal, executive)?;
+                note_end_face_mitre_refusal(executive, self.target, vertex, step);
                 return Err(crate::blend::blend_corner::end_face_mitre::refused(
                     crate::blend::blend_corner::end_face_mitre::OP_PLACE,
                     step,
@@ -5249,7 +5365,8 @@ impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
             .get_mut(id.0 as usize)
             .and_then(Option::as_mut)
             .ok_or_else(|| invalid("solver is not live in this session"))?;
-        trace_reach::extend_trace_to_its_rails(k, self.target, current)
+        let lone_ends = trace_reach::lone_ends(k, self.target, current.base(), &self.corners)?;
+        trace_reach::extend_trace_to_its_rails(k, self.target, current, &lone_ends)
     }
 
     fn creation_ball_is_regular(
