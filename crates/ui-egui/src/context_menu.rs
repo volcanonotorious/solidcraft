@@ -219,6 +219,11 @@ pub enum Target {
     Note {
         id: solidcraft_engine::doc::ids::ObjectId,
     },
+    /// A note's callout in the sketch being edited (#8092).
+    SketchNote {
+        sketch: u64,
+        id: String,
+    },
     /// A frame's or datum's box on the model (RFC 0025).
     Annotation {
         id: u64,
@@ -804,6 +809,11 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::PlaneDimension { plane, id } => {
             vec![act("ui.deletePlaneDimension", "Delete", "delete").key("Del").with(json!({ "plane": plane, "dimension": id }))]
         }
+        Target::SketchNote { id, .. } => vec![
+            act("ui.editSketchNote", "Edit Note", "edit").with(json!({ "note": id })),
+            Item::sep(),
+            act("ui.deleteSketchNote", "Delete", "delete").key("Del").with(json!({ "note": id })),
+        ],
         Target::Note { id } => vec![
             act("ui.editNote", "Edit Note", "edit").with(json!({ "note": id })),
             act("ui.hideNote", "Hide", "eye").with(json!({ "note": id })),
@@ -3769,6 +3779,14 @@ pub fn open(app: &mut SolveApp, at: Pos2, held: crate::tool_modifiers::Held) {
         crate::model_notes::select(app, Some(id));
         return open_for(app, at, Target::Note { id });
     }
+    // The same for a note of the sketch being edited.
+    if app.dialog.is_none()
+        && let Some(sketch) = crate::sketch_view::active_sketch(app)
+        && let Some(id) = crate::sketch_notes::callout_at(app, at)
+    {
+        crate::sketch_notes::select(app, &id);
+        return open_for(app, at, Target::SketchNote { sketch, id });
+    }
     // So does a frame's or datum's box.
     if app.session.active_sketch.is_none()
         && app.dialog.is_none()
@@ -4055,6 +4073,7 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
         }
         Target::SketchLink { sketch, link } => doc.sketch(*sketch).is_ok_and(|sk| sk.link(link).is_some()),
         Target::Note { id } => doc.notes.iter().any(|n| n.id == *id),
+        Target::SketchNote { sketch, id } => doc.sketch(*sketch).is_ok_and(|sk| sk.note(id).is_some()),
         Target::Annotation { id } => {
             doc.annotations.planes.iter().any(|p| p.frames.iter().any(|f| f.id == *id) || p.datums.iter().any(|d| d.id == *id))
         }

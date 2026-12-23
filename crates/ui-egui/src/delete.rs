@@ -91,7 +91,11 @@ pub fn delete_selection(app: &mut SolveApp) {
     if crate::browser::delete_selected_weld(app) {
         return;
     }
-    if crate::sketch3d::delete_selected(app) || crate::sketch_tools::delete_glyph(app) || crate::model_notes::delete_selected(app) {
+    if crate::sketch3d::delete_selected(app)
+        || crate::sketch_tools::delete_glyph(app)
+        || crate::sketch_notes::delete_selected(app)
+        || crate::model_notes::delete_selected(app)
+    {
         return;
     }
     let mut params = selection_params(app);
@@ -115,6 +119,7 @@ pub fn nothing_to_delete(app: &SolveApp) -> bool {
     is_empty(&selection_params(app))
         && edited_joint(app).is_none()
         && app.viewport.notes.selected.is_none()
+        && !crate::sketch_notes::any_selected(app)
         && crate::browser::weld_to_delete(app).is_none()
 }
 

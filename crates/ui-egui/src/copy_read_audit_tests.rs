@@ -66,6 +66,7 @@ const ON_THE_WINDOW: &[(&str, &str)] = &[
     ("material.inspect", "one material's record"),
     ("timeline.inspect", "one feature's definition"),
     ("sketch.inspect", "one sketch's records"),
+    ("sketch.note.list", "lists records"),
     ("annotation.datum.inspect", "one annotation's record"),
     ("annotation.frame.inspect", "one annotation's record"),
     ("form.prototype.inspect", "the form prototype's record"),

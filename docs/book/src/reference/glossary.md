@@ -1295,6 +1295,18 @@ group.
   curves; not a body, a component or a Rigid Group joint. A sketch group is not a shared
   definition with instances: copies are independent.
 
+### sketch note
+
+A short text pinned to a place in a sketch, drawn as a callout while that sketch is edited. It is
+for the people working on the design (where a dimension comes from, why a curve is there) and is
+saved with the sketch. It is no geometry: the solver, profiles and features ignore it.
+
+- **In SolidCraft:** Sketch › Create › Sketch Note; `sketch.note.add`, `sketch.note.update`,
+  `sketch.note.delete` and `sketch.note.list`; a sketch's `notes`.
+- **Don't use:** text (sketch text is geometry that can be extruded), annotation.
+- **Elsewhere:** comment, annotation text.
+- **For translators:** a remark to a colleague in the sketch, not text printed on a drawing.
+
 ### small icons
 
 Toolbar commands shown as unlabelled icon cells, up to three rows high, beside a panel's large

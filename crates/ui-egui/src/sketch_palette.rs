@@ -72,6 +72,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("show_projected", "Projected Geometries"),
     ("show_construction", "Construction Geometries"),
     ("show_control_polygons", "sketch.show_control_polygons"),
+    ("show_notes", "sketch.show_notes"),
     ("sketch_3d", "3D Sketch"),
 ];
 
@@ -82,7 +83,7 @@ pub fn has_geometry(sketch: &solidcraft_engine::sketch::Sketch) -> bool {
 }
 
 /// Nothing the user added: no curve, 3D curve, constraint or dimension, pattern, projection,
-/// text or offset, and no point but the fixed origin.
+/// text, offset or note, and no point but the fixed origin.
 pub fn is_blank(sketch: &solidcraft_engine::sketch::Sketch) -> bool {
     !has_geometry(sketch)
         && sketch.constraints.is_empty()
@@ -90,6 +91,7 @@ pub fn is_blank(sketch: &solidcraft_engine::sketch::Sketch) -> bool {
         && sketch.links.is_empty()
         && sketch.offsets.is_empty()
         && sketch.freeform_offsets.is_empty()
+        && sketch.notes.is_empty()
         && sketch.points.iter().all(|p| p.id == "origin")
 }
 
@@ -625,7 +627,7 @@ pub(crate) fn shared_body(app: &mut SolveApp, ui: &mut egui::Ui) {
     let status = constraint_status(remaining, solved, geometry);
     let fraction = constrained_fraction(remaining, total, solved && geometry);
     let option_label = |label: &'static str| {
-        if matches!(label, "ui.profile" | "ui.points" | "sketch.show_control_polygons") {
+        if matches!(label, "ui.profile" | "ui.points" | "sketch.show_control_polygons" | "sketch.show_notes") {
             solidcraft_ui_text::tr_by_id(label)
         } else {
             app.tr_label(label)
@@ -643,6 +645,7 @@ pub(crate) fn shared_body(app: &mut SolveApp, ui: &mut egui::Ui) {
         "show_projected" => !opts.hide_projected,
         "show_construction" => !opts.hide_construction,
         "show_control_polygons" => !opts.hide_control_polygons,
+        "show_notes" => !opts.hide_notes,
         "sketch_3d" => opts.three_d,
         _ => false,
     };
@@ -1293,6 +1296,7 @@ mod tests {
             "show_projected" => !view.hide_projected,
             "show_construction" => !view.hide_construction,
             "show_control_polygons" => !view.hide_control_polygons,
+            "show_notes" => !view.hide_notes,
             "sketch_3d" => view.three_d,
             _ => panic!("unknown palette option {key}"),
         }

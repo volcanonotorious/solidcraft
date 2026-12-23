@@ -481,6 +481,7 @@ mod sketch_inspect;
 mod sketch_links;
 mod sketch_merge_lines;
 mod sketch_modify;
+mod sketch_note;
 mod sketch_pierce;
 mod sketch_project;
 pub(crate) use sketch_project::MAX_PROJECTED_ENTITIES;
@@ -961,6 +962,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     let mut v: Vec<&'static CommandSpec> = Vec::new();
     v.extend(sketch::COMMANDS.iter());
     v.extend(sketch_create::COMMANDS.iter());
+    v.extend(sketch_note::COMMANDS.iter());
     v.extend(sketch_construction::COMMANDS.iter());
     v.extend(sketch_divide::COMMANDS.iter());
     v.extend(sketch_merge_lines::COMMANDS.iter());

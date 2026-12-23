@@ -485,6 +485,7 @@ mod sketch_modify_ui_tests;
 mod sketch_move_ui;
 #[cfg(test)]
 mod sketch_moving_click_tests;
+pub(crate) mod sketch_notes;
 mod sketch_notice;
 pub mod sketch_palette;
 mod sketch_pattern_tree;
@@ -4052,7 +4053,10 @@ impl SolveApp {
         }
         // Another command ends Edit Text (its dialog is not a feature edit to keep).
         sketch_text_move::cancel_drag(self);
-        if sketch_text::editing(self) || self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::TextMove(_))) {
+        if sketch_text::editing(self)
+            || sketch_notes::writing(self)
+            || self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::TextMove(_)))
+        {
             dialogs::cancel(self);
         }
         // Moving selected placements can continue from their pending positions. A tool that
@@ -5112,7 +5116,10 @@ impl SolveApp {
 
     fn prepare_sketch_exit(&mut self) {
         sketch_text_move::cancel_drag(self);
-        if sketch_text::editing(self) || self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::TextMove(_))) {
+        if sketch_text::editing(self)
+            || sketch_notes::writing(self)
+            || self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::TextMove(_)))
+        {
             dialogs::cancel(self);
         }
         dim_view::cancel();

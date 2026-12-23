@@ -491,7 +491,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&OPTIONS_CONTRACT)
         .output(output_schema_for::<OptionsResult>)
         .params(
-        "sketch?: id|name (default active); any of show_profile, show_points, show_dimensions, show_constraints, show_projected, show_construction, show_control_polygons, grid, snap, slice, sketch_3d: bool. Returns them all",
+        "sketch?: id|name (default active); any of show_profile, show_points, show_dimensions, show_constraints, show_projected, show_construction, show_control_polygons, show_notes, grid, snap, slice, sketch_3d: bool. Returns them all",
     ),
     CommandSpec::new("sketch.set_color", "Sketch Color", crate::checked!("sketch.set_color", set_color))
         .icon("sketch")
@@ -7427,6 +7427,7 @@ fn options_of(v: &solidcraft_sketch::SketchView) -> SketchOptions {
         show_projected: !v.hide_projected,
         show_construction: !v.hide_construction,
         show_control_polygons: !v.hide_control_polygons,
+        show_notes: !v.hide_notes,
         grid: !v.hide_grid,
         snap: !v.no_snap,
         slice: v.slice,
@@ -7444,6 +7445,7 @@ fn sketch_options(s: &mut Session, p: &Value) -> Result<Value> {
         "show_projected",
         "show_construction",
         "show_control_polygons",
+        "show_notes",
         "grid",
         "snap",
         "slice",
@@ -7477,6 +7479,7 @@ fn sketch_options(s: &mut Session, p: &Value) -> Result<Value> {
         put("show_projected", &mut v.hide_projected, true);
         put("show_construction", &mut v.hide_construction, true);
         put("show_control_polygons", &mut v.hide_control_polygons, true);
+        put("show_notes", &mut v.hide_notes, true);
         put("grid", &mut v.hide_grid, true);
         put("snap", &mut v.no_snap, true);
         put("slice", &mut v.slice, false);

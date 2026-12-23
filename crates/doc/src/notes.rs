@@ -11,8 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ids::ObjectId;
 
-/// Longest text a note may hold (characters).
-pub const MAX_NOTE_CHARS: usize = 4000;
+pub use solidcraft_sketch::MAX_NOTE_CHARS;
 
 /// A note: an anchor point in model space (mm, design coordinates) and the text shown at
 /// its projection. The callout always faces the screen because it is drawn in screen space.
@@ -47,9 +46,9 @@ pub(crate) fn read_numbered_note_id<'de, D: Deserializer<'de>>(d: D) -> std::res
 }
 
 impl Note {
-    /// True when the text is usable: not empty and within [`MAX_NOTE_CHARS`].
+    /// True when the text is usable: not empty and within [`MAX_NOTE_CHARS`], as a sketch's note.
     pub fn text_is_valid(text: &str) -> bool {
-        !text.trim().is_empty() && text.chars().count() <= MAX_NOTE_CHARS
+        solidcraft_sketch::note_text_is_valid(text)
     }
 }
 

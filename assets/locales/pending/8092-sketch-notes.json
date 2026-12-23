@@ -1,0 +1,74 @@
+{
+  "en": {
+    "cmd.sketch_note_add": "Sketch Note",
+    "cmd.sketch_note_delete": "Delete Sketch Note",
+    "cmd.sketch_note_list": "List Sketch Notes",
+    "cmd.sketch_note_update": "Edit Sketch Note",
+    "help.sketch.note.add": "Pins a written note at a point in the sketch. Notes are only for reading: they are saved with the sketch and never change its shape or the model.",
+    "sketch.hint.note": "Sketch Note: click where the note goes, then type it",
+    "sketch.show_notes": "Show notes"
+  },
+  "ar": {
+    "cmd.sketch_note_add": "ملاحظة رسم",
+    "cmd.sketch_note_delete": "حذف ملاحظة الرسم",
+    "cmd.sketch_note_list": "عرض ملاحظات الرسم",
+    "cmd.sketch_note_update": "تحرير ملاحظة الرسم",
+    "help.sketch.note.add": "يثبّت ملاحظة مكتوبة عند نقطة في الرسم. الملاحظات للقراءة فقط: تُحفظ مع الرسم ولا تغيّر شكله ولا النموذج أبدًا.",
+    "sketch.hint.note": "ملاحظة رسم: انقر حيث توضع الملاحظة، ثم اكتبها",
+    "sketch.show_notes": "إظهار الملاحظات"
+  },
+  "de": {
+    "cmd.sketch_note_add": "Skizzenhinweis",
+    "cmd.sketch_note_delete": "Skizzenhinweis löschen",
+    "cmd.sketch_note_list": "Skizzenhinweise auflisten",
+    "cmd.sketch_note_update": "Skizzenhinweis bearbeiten",
+    "help.sketch.note.add": "Heftet einen geschriebenen Hinweis an einen Punkt der Skizze. Hinweise sind nur zum Lesen da: Sie werden mit der Skizze gespeichert und ändern weder ihre Form noch das Modell.",
+    "sketch.hint.note": "Skizzenhinweis: Stelle für den Hinweis anklicken, dann den Text eingeben",
+    "sketch.show_notes": "Hinweise anzeigen"
+  },
+  "he": {
+    "cmd.sketch_note_add": "הערת סקיצה",
+    "cmd.sketch_note_delete": "מחיקת הערת סקיצה",
+    "cmd.sketch_note_list": "הצגת הערות הסקיצה",
+    "cmd.sketch_note_update": "עריכת הערת סקיצה",
+    "help.sketch.note.add": "מצמיד הערה כתובה לנקודה בסקיצה. ההערות מיועדות לקריאה בלבד: הן נשמרות עם הסקיצה ולעולם אינן משנות את צורתה או את המודל.",
+    "sketch.hint.note": "הערת סקיצה: לחצו במקום שבו תופיע ההערה, ואז הקלידו אותה",
+    "sketch.show_notes": "הצגת הערות"
+  },
+  "ja": {
+    "cmd.sketch_note_add": "スケッチメモ",
+    "cmd.sketch_note_delete": "スケッチメモを削除",
+    "cmd.sketch_note_list": "スケッチメモを一覧表示",
+    "cmd.sketch_note_update": "スケッチメモを編集",
+    "help.sketch.note.add": "スケッチ内の点に文章のメモを留めます。メモは読むためだけのもので、スケッチと一緒に保存され、スケッチの形状やモデルを変えることはありません。",
+    "sketch.hint.note": "スケッチメモ: メモを置く位置をクリックし、続けて入力します",
+    "sketch.show_notes": "メモを表示"
+  },
+  "ko": {
+    "cmd.sketch_note_add": "스케치 메모",
+    "cmd.sketch_note_delete": "스케치 메모 삭제",
+    "cmd.sketch_note_list": "스케치 메모 목록",
+    "cmd.sketch_note_update": "스케치 메모 편집",
+    "help.sketch.note.add": "스케치의 한 점에 글로 쓴 메모를 고정합니다. 메모는 읽기 위한 것입니다. 스케치와 함께 저장되며 스케치의 형상이나 모델을 바꾸지 않습니다.",
+    "sketch.hint.note": "스케치 메모: 메모를 둘 위치를 클릭한 다음 입력하세요",
+    "sketch.show_notes": "메모 표시"
+  },
+  "vi": {
+    "cmd.sketch_note_add": "Ghi chú phác thảo",
+    "cmd.sketch_note_delete": "Xóa ghi chú phác thảo",
+    "cmd.sketch_note_list": "Liệt kê ghi chú phác thảo",
+    "cmd.sketch_note_update": "Chỉnh sửa ghi chú phác thảo",
+    "help.sketch.note.add": "Ghim một ghi chú tại một điểm trong phác thảo. Ghi chú chỉ để đọc: chúng được lưu cùng phác thảo và không bao giờ thay đổi hình dạng của phác thảo hay mô hình.",
+    "sketch.hint.note": "Ghi chú phác thảo: nhấp vào vị trí đặt ghi chú, rồi nhập nội dung",
+    "sketch.show_notes": "Hiển thị ghi chú"
+  },
+  "zh": {
+    "cmd.sketch_note_add": "草图备注",
+    "cmd.sketch_note_delete": "删除草图备注",
+    "cmd.sketch_note_list": "列出草图备注",
+    "cmd.sketch_note_update": "编辑草图备注",
+    "help.sketch.note.add": "在草图中的某一点固定一条文字备注。备注仅供阅读：它们随草图一起保存，绝不会改变草图形状或模型。",
+    "sketch.hint.note": "草图备注：单击放置备注的位置，然后输入内容",
+    "sketch.show_notes": "显示备注"
+  }
+}

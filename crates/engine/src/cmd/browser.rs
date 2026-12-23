@@ -4404,6 +4404,8 @@ fn redefine_in_place(s: &mut Session, id: u64, p: &Value, cmd: &str) -> Result<R
                     }
                 }
             }
+            // Notes are read from the design, never from the evaluated sketch.
+            visible.take_notes_of(sketch);
             *sketch = visible;
         }
         let affected: Vec<_> = sketch
