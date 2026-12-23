@@ -3710,6 +3710,12 @@ fn a_sketch_note_is_typed_where_the_sketch_was_clicked() {
         {"start": "sketch.note.add"},
         {"click": {"sketch": [25, 12]}},
         {"text": "Hose barb"},
+    ]))
+    .unwrap();
+    // The box is as wide as the text it wraps, not the room left in the view.
+    let typed_in = h.ctx.memory(|m| m.area_rect(egui::Id::unique("sc_note_editor"))).unwrap();
+    assert!(typed_in.width() < NOTE_WRAP_WIDTH + 40.0, "{typed_in:?}");
+    h.run(&json!([
         {"key": "Enter", "shift": true},
         {"text": "see the data sheet"},
         {"key": "Enter"},

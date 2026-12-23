@@ -1100,6 +1100,8 @@ sketch.move3d .to Point3
 sketch.move_point .to Point2
 sketch.move_points .moves[]<MoveOne>.near Point2
 sketch.move_points .moves[]<MoveOne>.to Point2
+sketch.note.add .at Point2
+sketch.note.update .at Point2
 sketch.offset .distance LengthExpr
 sketch.offset .distance2 LengthExpr
 sketch.offset .side Point2

@@ -728,6 +728,10 @@ sketch.move                       2D sketch only (the sketch solver and engine t
 sketch.move3d                     2D sketch only (the sketch solver and engine tests); no kernel operation
 sketch.move_ink                   stroke translation and rotation: tested in crates/ui-egui/tests/scenarios/brush_3d.json
 sketch.move_points                2D sketch only; crates/engine/src/cmd/sketch_ux_tests.rs: move_points_moves_each_point_to_its_own_target and move_points_refuses_a_near_that_two_points_answer
+sketch.note.add                   text pinned in a sketch, no geometry; crates/engine/tests/unit/cmd/notes_tests.rs::sketch_notes_change_no_geometry_and_build_nothing
+sketch.note.delete                text pinned in a sketch, no geometry; crates/engine/tests/unit/cmd/notes_tests.rs::sketch_notes_are_written_moved_listed_and_deleted_one_undo_step_each
+sketch.note.list                  text pinned in a sketch, no geometry; crates/engine/tests/unit/cmd/notes_tests.rs::sketch_notes_are_written_moved_listed_and_deleted_one_undo_step_each
+sketch.note.update                text pinned in a sketch, no geometry; crates/engine/tests/unit/cmd/notes_tests.rs::sketch_notes_are_written_moved_listed_and_deleted_one_undo_step_each
 sketch.offset                     2D sketch only (the sketch solver and engine tests); no kernel operation
 sketch.offset.break               2D sketch only (the sketch solver and engine tests); no kernel operation
 sketch.paste                      2D sketch only (the sketch solver and engine tests); no kernel operation

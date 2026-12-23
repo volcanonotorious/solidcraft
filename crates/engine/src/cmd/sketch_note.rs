@@ -29,7 +29,7 @@ macro_rules! note_sketch_doc {
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("sketch.note.add", "Sketch Note", crate::checked!("sketch.note.add", add))
         .at("SKETCH", "CREATE")
-        .icon("drawing_note")
+        .icon("sketch_note")
         .enabled(in_sketch)
         .doc_only()
         .contract(&ADD)

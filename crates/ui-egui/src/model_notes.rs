@@ -320,6 +320,8 @@ fn editor(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: 
     Container::new(&ctx, Surface::Canvas).area(area).fixed_pos(pos).order(egui::Order::Background).show(&ctx, |ui| {
         let frame = Container::popup_frame(ui.style()).fill(t.dialog_body).inner_margin(t.space_4);
         Container::show_backing(ui, frame, |ui| {
+            // As wide as its field: the field's scroll area takes all the width it is given.
+            ui.set_max_width(crate::viewport::NOTE_WRAP_WIDTH);
             let (response, pressed) =
                 crate::ui_kit::note_field(ui, field, &mut text, "ui.note_text_hint", crate::viewport::NOTE_WRAP_WIDTH, max_height);
             if !response.has_focus() && ui.memory(|m| m.focused().is_none()) {
