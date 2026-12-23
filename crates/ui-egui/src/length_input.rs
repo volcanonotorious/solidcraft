@@ -287,6 +287,7 @@ pub(crate) fn fields<'a>(doc: &Document, kind: &'a mut crate::dialogs::Kind) -> 
         }
         D::FingerJoint { clearance, edge_offset, .. } => vec![clearance, edge_offset],
         D::PatternRect { spacing, spacing2, extent, extent2, .. } => vec![spacing, spacing2, extent, extent2],
+        D::Construct { at: Some(at), .. } => at.iter_mut().collect(),
         D::OffsetPlane { offset } | D::Section { offset, .. } => vec![offset],
         D::OffsetFaces { distance } => vec![distance],
         // An empty Distance 2 or 3 stands for Distance and stays so.

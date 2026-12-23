@@ -67,6 +67,9 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
             Field::binary("orientation", "ui.orientation", lie_along, ["ui.path_plane_across", "ui.path_plane_along"]),
             Field::toggle("chain", "Tangent chain", chain),
         ],
+        Kind::Construct { at: Some(at), .. } => {
+            [("x", "X"), ("y", "Y"), ("z", "Z")].into_iter().zip(at).map(|((id, label), value)| Field::expr(id, label, value, "")).collect()
+        }
         Kind::Construct { t: Some(t), chain, .. } => {
             let mut fields = vec![Field::expr("position", "Position (0 to 1)", t, "")];
             if let Some(chain) = chain {

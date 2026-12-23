@@ -911,6 +911,12 @@ impl FeatureKind {
                 rotate_axis.0 = -rotate_axis.0;
             }
         }
+        // So does a point at an offset from another: the offset turns with the frame.
+        if let FeatureKind::ConstructionPoint { def: crate::construct::PointDef::Coordinates { at, from: Some(_) } } = self
+            && m[..3] != IDENTITY[..3]
+        {
+            map_vector_expr(m, at);
+        }
         // So does a Move of bodies: its `translate` is how far the bodies go, in the frame it is
         // in, not a point.
         if let FeatureKind::Move { translate, rotate_axis, .. } = self

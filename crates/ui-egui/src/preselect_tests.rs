@@ -7042,6 +7042,103 @@ fn point_along_path_previews_its_position_and_edits_in_place() {
     assert_eq!(h.app.session.doc.feature(feature.id).unwrap().kind, feature.kind);
 }
 
+/// #18125: Point At Coordinates takes X, Y and Z typed with units, without a pick from the origin
+/// or from the vertex picked in From. Edit Feature brings both back, and a cleared From measures
+/// from the origin again.
+#[test]
+fn point_at_coordinates_takes_typed_values_from_the_origin_or_a_vertex() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"corner": [60, 0, 0], "length": 40, "width": 30, "height": 20})).unwrap();
+    h.app.set_origin_shown(false);
+    h.settle();
+    let type_in = |h: &mut crate::scenario::Harness, values: [&str; 3]| {
+        let Kind::Construct { command: "construct.point.coordinates", at: Some(at), .. } = &mut h.app.dialog.as_mut().unwrap().kind else {
+            panic!("not Point At Coordinates")
+        };
+        *at = values.map(String::from);
+    };
+    let placed = |h: &crate::scenario::Harness| {
+        let last = h.app.session.doc.features.last().unwrap().id;
+        solidcraft_engine::view::construction_points(&h.app.session).into_iter().find(|p| p.0 == last).map(|p| p.2).unwrap()
+    };
+    h.app.start("construct.point.coordinates");
+    h.frames(1);
+    type_in(&mut h, ["10", "1 in", "-2.5 mm"]);
+    wait_feature_preview(&mut h);
+    assert!(h.app.preview.points.iter().any(|p| p.dist(Vec3::new(10.0, 25.4, -2.5)) < 1e-6), "previewed: {:?}", h.app.preview.points);
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert!(placed(&h).dist(Vec3::new(10.0, 25.4, -2.5)) < 1e-6, "{:?}", placed(&h));
+
+    // From the box's far top corner, clicked in the view.
+    h.app.start("construct.point.coordinates");
+    h.frames(1);
+    h.step(&json!({"click": {"world": [100, 0, 20]}})).unwrap();
+    assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items.len(), 1, "the corner fills From");
+    type_in(&mut h, ["5", "", "-20"]);
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert!(placed(&h).dist(Vec3::new(105.0, 0.0, 0.0)) < 1e-6, "{:?}", placed(&h));
+
+    let feature = h.app.session.doc.features.last().unwrap().id;
+    let count = h.app.session.doc.features.len();
+    h.app.edit_feature(feature);
+    h.frames(2);
+    let d = h.app.dialog.as_mut().expect("Edit opens the point's dialog");
+    assert_eq!(d.inputs[0].items.len(), 1, "From is picked again");
+    let Kind::Construct { at: Some(at), .. } = &d.kind else { panic!("{:?}", d.kind) };
+    assert_eq!((at[0].as_str(), at[2].as_str()), ("5", "-20"), "the typed values");
+    crate::dialogs::clear_input(d, 0);
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert_eq!(h.app.session.doc.features.len(), count, "edited in place");
+    assert!(placed(&h).dist(Vec3::new(5.0, 0.0, -20.0)) < 1e-6, "{:?}", placed(&h));
+}
+
+/// #18125: Point At Coordinates opens with the keyboard in X, its text selected, so the values can
+/// be typed right away. A point clicked in the view still fills From.
+#[test]
+fn point_at_coordinates_opens_with_the_keyboard_in_x() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"corner": [60, 0, 0], "length": 40, "width": 30, "height": 20})).unwrap();
+    h.settle();
+    h.app.start("construct.point.coordinates");
+    h.frames(4);
+    let typed = |h: &crate::scenario::Harness| {
+        let Kind::Construct { at: Some(at), .. } = &h.app.dialog.as_ref().unwrap().kind else { panic!("not Point At Coordinates") };
+        at.clone()
+    };
+    for step in [json!({"text": "12"}), json!({"key": "Tab"}), json!({"text": "-3"})] {
+        h.step(&step).unwrap();
+        h.frames(1);
+    }
+    assert_eq!(typed(&h)[..2], ["12", "-3"]);
+    h.step(&json!({"click": {"world": [100, 0, 20]}})).unwrap();
+    assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items.len(), 1, "the corner fills From");
+    assert_eq!(typed(&h)[..2], ["12", "-3"], "the pick keeps what was typed");
+}
+
+/// #18125: in an inch design a bare number typed in Point At Coordinates is inches, and an edit
+/// keeps it so.
+#[test]
+fn point_at_coordinates_reads_bare_numbers_in_the_design_unit() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("document.units", json!({"units": "in"})).unwrap();
+    h.app.start("construct.point.coordinates");
+    h.frames(1);
+    let Kind::Construct { at: Some(at), .. } = &mut h.app.dialog.as_mut().unwrap().kind else { panic!("not Point At Coordinates") };
+    *at = ["1", "0.5", "10 mm"].map(String::from);
+    h.step(&json!({"key":"Enter"})).unwrap();
+    let at = |h: &crate::scenario::Harness| solidcraft_engine::view::construction_points(&h.app.session).last().map(|p| p.2).unwrap();
+    assert!(at(&h).dist(Vec3::new(25.4, 12.7, 10.0)) < 1e-6, "{:?}", at(&h));
+    let feature = h.app.session.doc.features.last().unwrap().id;
+    h.app.edit_feature(feature);
+    h.frames(2);
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert!(at(&h).dist(Vec3::new(25.4, 12.7, 10.0)) < 1e-6, "{:?}", at(&h));
+}
+
 /// #33741: while a round edge crosses the plane at two points, Point At Edge And Plane shows Other
 /// side: the previewed point moves with it, OK saves it and Edit Feature brings it back. Picks with
 /// one crossing show no check box.

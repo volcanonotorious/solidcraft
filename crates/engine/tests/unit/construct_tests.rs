@@ -528,6 +528,7 @@ fn every_point_kind_reports_its_command_and_reference_parameters() {
         ("construct.point.center", json!({"of": {"edge": [65, 0, 10]}})),
         ("construct.point.edge_plane", json!({"edge": {"edge": [20, 0, 0]}, "plane": {"plane": "YZ"}})),
         ("construct.point.average", json!({"points": [{"vertex": [0.5, 0.5, 0.5]}, {"point": [30, 30, 30]}, {"vertex": [39, 29, 19]}]})),
+        ("construct.point.coordinates", json!({"at": [1, "2 mm", 3], "from": {"vertex": [39, 29, 19]}})),
     ] {
         let id = run(&mut s, command, params)["feature"].as_u64().unwrap();
         let solidcraft_doc::FeatureKind::ConstructionPoint { def } = &s.doc.feature(id).unwrap().kind else {
@@ -542,6 +543,7 @@ fn every_point_kind_reports_its_command_and_reference_parameters() {
             PointDef::Center { of } => (vec!["of"], vec![of]),
             PointDef::EdgeAndPlane { edge, plane, .. } => (vec!["edge", "plane"], vec![edge, plane]),
             PointDef::Average { points } => (vec!["points"; 3], points.iter().collect()),
+            PointDef::Coordinates { from, .. } => (vec!["from"], from.iter().collect()),
             PointDef::AlongPath { .. } => panic!("{command}: a point along a path"),
         };
         assert_eq!(refs.iter().map(|(key, _)| *key).collect::<Vec<_>>(), keys, "{command}");
@@ -551,6 +553,62 @@ fn every_point_kind_reports_its_command_and_reference_parameters() {
     let along = run(&mut s, "construct.point.along_path", json!({"path": {"edge": [20, 0, 0]}, "t": 0.25}))["feature"].as_u64().unwrap();
     let solidcraft_doc::FeatureKind::ConstructionPoint { def } = &s.doc.feature(along).unwrap().kind else { panic!("not a point") };
     assert!(crate::cmd::picked_point_refs(def).is_none());
+}
+
+/// #18125: a point at typed X, Y and Z, with units and expressions, follows its parameters.
+#[test]
+fn point_at_coordinates_takes_units_and_follows_its_parameters() {
+    let mut s = part();
+    run(&mut s, "parameters.add", json!({"name": "w", "expression": "12 mm"}));
+    run(&mut s, "construct.point.coordinates", json!({"at": [10, "1 in", "-w / 2"], "name": "P"}));
+    assert!(near(point(&s, "P"), Vec3::new(10.0, 25.4, -6.0)), "{:?}", point(&s, "P"));
+    run(&mut s, "parameters.change", json!({"name": "w", "expression": "30 mm"}));
+    assert!(near(point(&s, "P"), Vec3::new(10.0, 25.4, -15.0)), "{:?}", point(&s, "P"));
+    // saved, and reopened where it was
+    let bytes = crate::io::write_design_container(&s.doc).unwrap();
+    let reopened = crate::session_new(crate::io::read_design(&bytes).unwrap());
+    assert!(near(point(&reopened, "P"), Vec3::new(10.0, 25.4, -15.0)), "{:?}", point(&reopened, "P"));
+    // coordinates that are missing or are no lengths are refused, and add nothing
+    let features = s.doc.features.len();
+    for params in [json!({}), json!({"at": [1, 2]}), json!({"at": [1, 2, "30 deg"]}), json!({"at": [1, 2, "nothing"]}), json!({"at": [0, 0, 1e300]})]
+    {
+        assert!(s.execute("construct.point.coordinates", &params).is_err(), "{params}");
+    }
+    assert_eq!(s.doc.features.len(), features);
+}
+
+/// #18125: with `from`, the coordinates are measured from that point, and follow it.
+#[test]
+fn point_at_coordinates_from_a_point_follows_that_point() {
+    let mut s = part();
+    run(&mut s, "construct.point.coordinates", json!({"at": [5, -3, 2], "from": {"vertex": [40, 30, 20]}, "name": "Off"}));
+    assert!(near(point(&s, "Off"), Vec3::new(45.0, 27.0, 22.0)), "{:?}", point(&s, "Off"));
+    run(&mut s, "construct.point.coordinates", json!({"at": [100, 0, 0], "name": "A"}));
+    run(&mut s, "construct.point.coordinates", json!({"at": [0, 0, 7], "from": {"construct_point": "A"}, "name": "B"}));
+    run(&mut s, "timeline.redefine", json!({"feature": "A", "command": "construct.point.coordinates", "params": {"at": [0, 50, 0]}}));
+    assert!(near(point(&s, "B"), Vec3::new(0.0, 50.0, 7.0)), "{:?}", point(&s, "B"));
+}
+
+/// #18125: in a turned and moved component, typed coordinates are the design's, as a box's corner
+/// is: an offset from a point turns with the component and is not shifted by it, and an edit
+/// reads both the same way.
+#[test]
+fn point_at_coordinates_in_a_moved_component_is_where_it_was_typed() {
+    let mut s = crate::session();
+    run(&mut s, "parameters.add", json!({"name": "h", "expression": "8 mm"}));
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [100, 0, 0], "axis": [0, 0, 1], "angle": 90}));
+    run(&mut s, "construct.point.coordinates", json!({"at": [120, 5, "h"], "name": "A"}));
+    run(&mut s, "construct.point.coordinates", json!({"at": [1, 2, "h"], "from": {"construct_point": "A"}, "name": "B"}));
+    assert!(near(point(&s, "A"), Vec3::new(120.0, 5.0, 8.0)), "{:?}", point(&s, "A"));
+    assert!(near(point(&s, "B"), Vec3::new(121.0, 7.0, 16.0)), "{:?}", point(&s, "B"));
+    run(&mut s, "component.activate", json!({"component": 0}));
+    run(&mut s, "timeline.redefine", json!({"feature": "A", "command": "construct.point.coordinates", "params": {"at": [130, "h", 0]}}));
+    assert!(near(point(&s, "A"), Vec3::new(130.0, 8.0, 0.0)), "{:?}", point(&s, "A"));
+    assert!(near(point(&s, "B"), Vec3::new(131.0, 10.0, 8.0)), "{:?}", point(&s, "B"));
+    let edit = json!({"at": [0, "h", 3], "from": {"construct_point": "A"}});
+    run(&mut s, "timeline.redefine", json!({"feature": "B", "command": "construct.point.coordinates", "params": edit}));
+    assert!(near(point(&s, "B"), Vec3::new(130.0, 16.0, 3.0)), "{:?}", point(&s, "B"));
 }
 
 /// In a moved component, an edit of a point names the edge it is given where the component

@@ -476,6 +476,8 @@ crate::dialog_descriptor::dialog_descriptors! {
                 /// Point At Edge And Plane's Other side (#33741), shown while the edge crosses the
                 /// plane at two points; `None` for the other methods.
                 other_side: Option<bool>,
+                /// Point At Coordinates' X, Y and Z (#18125); `None` for the other methods.
+                at: Option<[String; 3]>,
             },
             /// Plane, Axis or Point (`construct.plane|axis|point`) while no method takes its picks;
             /// once one does, the dialog is that method's own (`dialogs_auto`).
@@ -1824,13 +1826,19 @@ impl Dialog {
             }
             id if construct_picks(id).is_some() => {
                 let (command, title, picks) = construct_picks(id)?;
-                let inputs = picks.iter().map(|(label, accept, _, many)| SelInput::new(label, *accept, *many)).collect();
+                let mut inputs: Vec<SelInput> = picks.iter().map(|(label, accept, _, many)| SelInput::new(label, *accept, *many)).collect();
                 let keys = picks.iter().map(|(_, _, key, _)| *key).collect();
                 let along = command == "construct.point.along_path";
                 let t = along.then(|| "0.5".to_string());
                 let chain = along.then_some(false);
                 let other_side = (command == "construct.point.edge_plane").then_some(false);
-                Dialog::new(Kind::Construct { command, title, keys, t, chain, other_side }, inputs)
+                let at = (command == "construct.point.coordinates").then(|| [(); 3].map(|()| length_default(s, "0")));
+                if at.is_some()
+                    && let Some(from) = inputs.first_mut()
+                {
+                    from.tip = Some("dialog.point_from_tip");
+                }
+                Dialog::new(Kind::Construct { command, title, keys, t, chain, other_side, at }, inputs)
             }
             "construct.plane.along_path" => Dialog::new(
                 Kind::PathPlane { t: "0.5".into(), sketch: None, chain: false, lie_along: false },
@@ -6054,6 +6062,7 @@ fn stored_input_reference_key(d: &Dialog, index: usize) -> Option<&'static str> 
             | "construct.point.edge_plane"
             | "construct.point.along_path"
             | "construct.point.average"
+            | "construct.point.coordinates"
             | "construct.axis.through_cylinder"
             | "construct.axis.normal_to_face"
             | "construct.axis.two_planes"
@@ -8476,7 +8485,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     value_fields.extend(crate::ui_kit::canvas_value_fields(ctx));
     // Without value boxes in the view (#9479), the keyboard the window's opening or a pick gives
     // the box goes to the form's value field, once the form has drawn one.
-    if d.focus && !crate::canvas::boxes_shown(ctx) && !value_fields.is_empty() {
+    // Point At Coordinates has no box in the view: its X takes the keyboard (#18125).
+    if d.focus && (coordinates(&d.kind) || !crate::canvas::boxes_shown(ctx)) && !value_fields.is_empty() {
         d.focus = false;
         d.restore_value_focus = true;
     }
@@ -9202,12 +9212,18 @@ fn saved_rows(d: &Dialog, key: &str) -> Vec<(Sel, Value)> {
     list(&saved_rows_key(key)).into_iter().zip(list(key)).filter_map(|(shown, saved)| Some((serde_json::from_value(shown).ok()?, saved))).collect()
 }
 
+/// Whether the dialog is Point At Coordinates (#18125): its one pick, the point X, Y and Z are
+/// measured from, may stay empty, and they are then measured from the origin.
+fn coordinates(kind: &Kind) -> bool {
+    matches!(kind, Kind::Construct { at: Some(_), .. })
+}
+
 /// Whether input `index` still asks for a pick. A Construct input with no pick is filled by the
 /// saved reference the dialog submits for it (`feature_commands` reads it from `extra` under the
 /// input's key), so a reference that no selection chip can show does not ask for one (#28024).
 fn input_needs_pick(d: &Dialog, index: usize) -> bool {
     let Some(input) = d.inputs.get(index) else { return false };
-    if !input.items.is_empty() || crate::dialogs_move::optional_pivot(&d.kind, index) {
+    if !input.items.is_empty() || crate::dialogs_move::optional_pivot(&d.kind, index) || coordinates(&d.kind) {
         return false;
     }
     // A list parameter takes everything picked: `feature_commands` never falls back for it.
@@ -11940,7 +11956,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             let b = plane_arg(app, sels(d, 1).first())?;
             ("construct.plane.midplane", json!({"a": a, "b": b}))
         }
-        Kind::Construct { command, keys, t, chain, other_side, .. } => {
+        Kind::Construct { command, keys, t, chain, other_side, at, .. } => {
             let mut p = serde_json::Map::new();
             for (i, key) in keys.iter().enumerate() {
                 let input = d.inputs.get(i).map_or("", |inp| inp.label);
@@ -11965,7 +11981,12 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                 // A saved reference that no chip can show is still the input's value
                 // (`stored_input_reference_key`): it is kept until a new pick replaces it.
                 let Some(sel) = sels(d, i).first() else {
-                    let Some(saved) = d.extra.get(*key) else { return Err(format!("pick the {}", input.to_lowercase())) };
+                    let Some(saved) = d.extra.get(*key) else {
+                        if at.is_some() {
+                            continue;
+                        }
+                        return Err(format!("pick the {}", input.to_lowercase()));
+                    };
                     p.insert((*key).to_string(), saved.clone());
                     continue;
                 };
@@ -11985,6 +12006,10 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             }
             if *other_side == Some(true) {
                 p.insert("other_side".into(), json!(true));
+            }
+            if let Some(at) = at {
+                let at = at.each_ref().map(|text| crate::length_input::or_zero(&s.doc, text, ValueKind::Length));
+                p.insert("at".into(), json!(at));
             }
             (*command, Value::Object(p))
         }
@@ -13884,6 +13909,7 @@ fn construct_picks(id: &str) -> Option<(&'static str, &'static str, &'static [(&
         }
         "construct.point.along_path" => ("construct.point.along_path", "POINT ALONG PATH", &[("Path", CURVE, "path", false)]),
         "construct.point.average" => ("construct.point.average", "POINT AT AVERAGE OF POINTS", &[("Points", POINT, "points", true)]),
+        "construct.point.coordinates" => ("construct.point.coordinates", "cmd.construct.point.coordinates", &[("From", POINT, "from", false)]),
         "construct.plane.axis_point" => (
             "construct.plane.axis_point",
             "cmd.construct.plane.axis_point",
@@ -16135,6 +16161,9 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
                 (&mut d.kind, def)
             {
                 *other_side = Some(*saved);
+            }
+            if let (Kind::Construct { at, .. }, solidcraft_engine::doc::construct::PointDef::Coordinates { at: saved, .. }) = (&mut d.kind, def) {
+                *at = Some(saved.each_ref().map(ToString::to_string));
             }
             for input in &mut d.inputs {
                 input.items.clear();
@@ -18625,6 +18654,7 @@ mod construct_ask_tests {
         "construct.point.edge_plane",
         "construct.point.along_path",
         "construct.point.average",
+        "construct.point.coordinates",
         "construct.plane.axis_point",
         "construct.plane.two_edges",
         "construct.plane.three_points",

@@ -137,7 +137,7 @@ const PICKED_AXES: [&str; 5] = [
 
 /// The construction points (`cmd::picked_point`): an Edit Feature of a point maps its references
 /// as a whole, as the picked planes and axes do.
-const PICKED_POINTS: [&str; 7] = [
+const PICKED_POINTS: [&str; 8] = [
     "construct.point.vertex",
     "construct.point.two_edges",
     "construct.point.three_planes",
@@ -145,6 +145,7 @@ const PICKED_POINTS: [&str; 7] = [
     "construct.point.edge_plane",
     "construct.point.along_path",
     "construct.point.average",
+    "construct.point.coordinates",
 ];
 
 /// Commands of which [`table`] maps only the face picks: the rest of their geometry goes into the
@@ -2292,6 +2293,9 @@ fn map_local_with_input(
         kind.transform_geometry(&mat_inverse(&s.active_component_frame())?);
         let solidcraft_doc::FeatureKind::ConstructionPoint { def } = &kind else { return None };
         let mut out = params.clone();
+        if let solidcraft_doc::construct::PointDef::Coordinates { at, .. } = def {
+            out["at"] = placement_point(at);
+        }
         match def {
             // The one parameter that is a list.
             solidcraft_doc::construct::PointDef::Average { points } => out["points"] = serde_json::to_value(points).ok()?,

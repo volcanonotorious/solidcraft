@@ -8,7 +8,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::types::{AngleExpr, AxisCommon, ConstructionCommon, GeoRefParam, NumberExpr, PlaneCommon, Point3, feature_common, present};
+use super::types::{AngleExpr, AxisCommon, ConstructionCommon, GeoRefParam, NumberExpr, PlaneCommon, Point3, PointExpr3, feature_common, present};
 
 /// Add a construction axis along the axis of a cylinder, cone or torus face, or of a circular
 /// edge.
@@ -169,6 +169,23 @@ pub struct PointAverageParams {
     /// new point stays at their average as they move.
     #[schemars(length(min = 2, max = 1000))]
     pub points: Vec<GeoRefParam>,
+    #[serde(flatten, deserialize_with = "feature_common")]
+    pub common: ConstructionCommon,
+}
+
+/// Add a construction point at typed X, Y and Z, measured from the origin or from another point.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCoordinatesParams {
+    /// Where the point is, along the design's X, Y and Z: from its origin, or from `from`. An
+    /// expression follows its parameters.
+    pub at: PointExpr3,
+    /// Measure `at` from this point instead of the origin: a vertex, a construction point, a
+    /// sketch point, a fixed point, or the centre of a circular edge, a sketch circle or arc, or a
+    /// spherical or toroidal face. The new point follows it when it moves.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GeoRefParam")]
+    pub from: Option<GeoRefParam>,
     #[serde(flatten, deserialize_with = "feature_common")]
     pub common: ConstructionCommon,
 }

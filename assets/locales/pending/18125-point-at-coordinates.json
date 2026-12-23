@@ -1,0 +1,42 @@
+{
+  "en": {
+    "cmd.construct.point.coordinates": "Point At Coordinates",
+    "dialog.point_from_tip": "A point to measure X, Y and Z from: click here, then click a vertex, a sketch point or a construction point. Left empty, they are measured from the origin.",
+    "help.construct.point.coordinates": "Creates a construction point at the X, Y and Z you type. Leave From empty to measure from the origin, or pick a point there to measure from it: the new point then follows it. Each value takes a unit, such as 1.5 in, or a parameter."
+  },
+  "ar": {
+    "cmd.construct.point.coordinates": "نقطة عند إحداثيات",
+    "dialog.point_from_tip": "نقطة تُقاس منها X وY وZ: انقر هنا، ثم انقر رأسًا أو نقطة رسم أو نقطة إنشاء. إذا تُركت فارغة تُقاس من نقطة الأصل.",
+    "help.construct.point.coordinates": "ينشئ نقطة إنشاء عند قيم X وY وZ التي تكتبها. اترك «من» فارغًا للقياس من نقطة الأصل، أو اختر نقطة هناك للقياس منها، فتتبعها النقطة الجديدة. تقبل كل قيمة وحدة، مثل 1.5 in، أو معاملًا."
+  },
+  "de": {
+    "cmd.construct.point.coordinates": "Punkt an Koordinaten",
+    "dialog.point_from_tip": "Ein Punkt, von dem X, Y und Z gemessen werden: hier klicken, dann einen Eckpunkt, Skizzenpunkt oder Konstruktionspunkt anklicken. Bleibt das Feld leer, wird vom Ursprung gemessen.",
+    "help.construct.point.coordinates": "Erstellt einen Konstruktionspunkt an den eingegebenen Werten für X, Y und Z. „Von“ leer lassen, um vom Ursprung zu messen, oder dort einen Punkt wählen, um von ihm aus zu messen: Der neue Punkt folgt ihm dann. Jeder Wert nimmt eine Einheit wie 1.5 in oder einen Parameter an."
+  },
+  "he": {
+    "cmd.construct.point.coordinates": "נקודה בקואורדינטות",
+    "dialog.point_from_tip": "נקודה שממנה נמדדים X, Y ו-Z: לחצו כאן, ואז לחצו על קודקוד, נקודת סקיצה או נקודת בנייה. אם השדה ריק, המדידה היא מהראשית.",
+    "help.construct.point.coordinates": "יוצר נקודת בנייה בערכי X, Y ו-Z שתקלידו. השאירו את השדה „מ־” ריק כדי למדוד מהראשית, או בחרו שם נקודה כדי למדוד ממנה, והנקודה החדשה תעקוב אחריה. כל ערך מקבל יחידה, כמו 1.5 in, או פרמטר."
+  },
+  "ja": {
+    "cmd.construct.point.coordinates": "座標の点",
+    "dialog.point_from_tip": "X、Y、Zの基準にする点。ここをクリックしてから、頂点、スケッチ点、または構築点をクリックします。空のままなら原点から測ります。",
+    "help.construct.point.coordinates": "入力したX、Y、Zの位置に構築点を作ります。「開始」を空にすると原点から測り、そこで点を選ぶとその点から測って、作った点はその点に追従します。各値には1.5 inのような単位やパラメーターを使えます。"
+  },
+  "ko": {
+    "cmd.construct.point.coordinates": "좌표 위치의 점",
+    "dialog.point_from_tip": "X, Y, Z를 재는 기준점입니다. 여기를 클릭한 다음 꼭짓점, 스케치 점 또는 구성점을 클릭하세요. 비워 두면 원점에서 잽니다.",
+    "help.construct.point.coordinates": "입력한 X, Y, Z 위치에 구성점을 만듭니다. 시작을 비워 두면 원점에서 재고, 점을 선택하면 그 점에서 재며 새 점이 그 점을 따라갑니다. 각 값에는 1.5 in 같은 단위나 매개변수를 쓸 수 있습니다."
+  },
+  "vi": {
+    "cmd.construct.point.coordinates": "Điểm tại tọa độ",
+    "dialog.point_from_tip": "Điểm gốc để đo X, Y và Z: nhấp vào đây, rồi nhấp một đỉnh, điểm phác thảo hoặc điểm dựng. Để trống thì đo từ gốc tọa độ.",
+    "help.construct.point.coordinates": "Tạo một điểm dựng tại X, Y và Z bạn nhập. Để trống ô Điểm bắt đầu để đo từ gốc tọa độ, hoặc chọn một điểm ở đó để đo từ điểm ấy: điểm mới sẽ đi theo nó. Mỗi giá trị nhận đơn vị, như 1.5 in, hoặc một tham số."
+  },
+  "zh": {
+    "cmd.construct.point.coordinates": "坐标处的点",
+    "dialog.point_from_tip": "测量 X、Y 和 Z 的起点：点击此处，然后点击顶点、草图点或构造点。留空则从原点测量。",
+    "help.construct.point.coordinates": "在你输入的 X、Y 和 Z 处创建一个构造点。“起点”留空时从原点测量；在此选择一个点则从该点测量，新点会跟随它。每个值都可以带单位（如 1.5 in）或使用参数。"
+  }
+}

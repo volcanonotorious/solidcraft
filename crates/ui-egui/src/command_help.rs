@@ -63,6 +63,7 @@ pub const DOCUMENTED: &[&str] = &[
     "construct.point.along_path",
     "construct.point.average",
     "construct.point.center",
+    "construct.point.coordinates",
     "construct.point.edge_plane",
     "construct.point.three_planes",
     "construct.point.two_edges",

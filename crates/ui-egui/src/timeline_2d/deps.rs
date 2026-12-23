@@ -743,6 +743,11 @@ fn collect_point_prereqs(def: &PointDef, prereqs: &mut BTreeSet<u64>, name_to_id
                 collect_geo_prereqs(point, prereqs, name_to_id, body_producers);
             }
         }
+        PointDef::Coordinates { from, .. } => {
+            if let Some(from) = from {
+                collect_geo_prereqs(from, prereqs, name_to_id, body_producers);
+            }
+        }
     }
 }
 

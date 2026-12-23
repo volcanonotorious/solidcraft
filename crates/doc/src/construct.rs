@@ -149,6 +149,13 @@ pub enum PointDef {
     /// At the average (the centroid) of two or more points (vertices, sketch points or points),
     /// whatever their order.
     Average { points: Vec<GeoRef> },
+    /// At X, Y and Z given as length expressions, so the point follows its parameters: measured
+    /// from the origin, or with `from`, along the same axes from that point, which it follows.
+    Coordinates {
+        at: crate::PointExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<GeoRef>,
+    },
 }
 
 /// Resolved construction geometry, kept in the model state by feature.
@@ -2041,6 +2048,13 @@ pub(crate) fn resolve_point(ctx: &Ctx, d: &PointDef) -> Result<Vec3> {
             let pts = points.iter().map(|p| point(ctx, p)).collect::<Result<Vec<_>>>()?;
             Ok(kernel::datum::centroid(&pts)?)
         }
+        PointDef::Coordinates { at, from } => {
+            let at = crate::eval::point(ctx.vals, at)?;
+            Ok(match from {
+                Some(from) => point(ctx, from)? + at,
+                None => at,
+            })
+        }
     }
 }
 
@@ -2443,6 +2457,7 @@ impl PointDef {
             PointDef::Center { of } => vec![of],
             PointDef::TwoEdges { a, b } => vec![a, b],
             PointDef::Average { points } => points.iter().collect(),
+            PointDef::Coordinates { from, .. } => from.iter().collect(),
             PointDef::ThreePlanes { a, b, c } => vec![a, b, c],
             PointDef::EdgeAndPlane { edge, plane, .. } => vec![edge, plane],
             PointDef::AlongPath { path, .. } => vec![path],
@@ -2455,6 +2470,7 @@ impl PointDef {
             PointDef::Center { of } => vec![of],
             PointDef::TwoEdges { a, b } => vec![a, b],
             PointDef::Average { points } => points.iter_mut().collect(),
+            PointDef::Coordinates { from, .. } => from.iter_mut().collect(),
             PointDef::ThreePlanes { a, b, c } => vec![a, b, c],
             PointDef::EdgeAndPlane { edge, plane, .. } => vec![edge, plane],
             PointDef::AlongPath { path, .. } => vec![path],

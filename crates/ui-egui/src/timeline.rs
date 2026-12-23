@@ -596,6 +596,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
             PointDef::EdgeAndPlane { .. } => "point_edge_plane",
             PointDef::AlongPath { .. } => "point_along_path",
             PointDef::Average { .. } => "c_midpoint",
+            PointDef::Coordinates { .. } => "point_coordinates",
         },
         FeatureKind::Hole { hardware: Some(_), .. } => "press_in_hardware",
         FeatureKind::Hole { .. } => "hole",
@@ -2530,6 +2531,7 @@ mod tests {
             ("edge_plane", PointDef::EdgeAndPlane { edge: point(), plane: point(), other_side: false }),
             ("along_path", PointDef::AlongPath { path: point(), t: "0.5".into(), chain: false }),
             ("average", PointDef::Average { points: vec![point(), point()] }),
+            ("coordinates", PointDef::Coordinates { at: solidcraft_engine::doc::point_expr(Vec3::ZERO), from: Some(point()) }),
         ] {
             cases.push((format!("construct.point.{id}"), FeatureKind::ConstructionPoint { def }));
         }
