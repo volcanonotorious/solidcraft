@@ -1,0 +1,1 @@
+make: a pocket whose rim touches a face along a line, and a face whose loops meet in one corner, are read as the solid they bound

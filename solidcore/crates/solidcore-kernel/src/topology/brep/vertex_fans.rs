@@ -11,6 +11,7 @@
 //! | [`split_pinched_loops`] | none (not in the fork) |
 //! | [`split_moved_face_pinches`] | none (not in the fork) |
 //! | [`split_kept_face_pinches`] | none (not in the fork) |
+//! | [`join_touching_loops`] | none (not in the fork) |
 //!
 //! Deviations: the new vertices come back as a `Vec` rather than an out-array. A fan is
 //! a `BTreeSet` of edge ids where the fork has a `std::set` of edge pointers; only
@@ -28,7 +29,8 @@
 //! moved faces, the move read at each vertex, and also where two loops of one face share a
 //! vertex; each face's touches are bounded by its edge uses. [`split_kept_face_pinches`] does the
 //! same on the faces that keep their surfaces, where a moved face beside the touch takes one
-//! side's corner off the vertex and leaves the other's on it.
+//! side's corner off the vertex and leaves the other's on it. [`join_touching_loops`] is the
+//! inverse of the cut: two loops of a face through one vertex made one loop through it twice.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -919,4 +921,121 @@ fn cut_pinched_loop(
         *list = ordered;
     }
     Ok(true)
+}
+
+/// Joins the loops of face `f` that touch in a vertex: two loops through one vertex, each once,
+/// become one loop through it twice (issue 36418). Whether any were joined.
+///
+/// A pocket whose corner just reaches the face's rim has its loop and the rim's meet there. The
+/// face's inside runs on between them, from the one to the other, so its boundary is one closed
+/// walk that comes to the vertex twice; as two loops with a vertex in common no valid face
+/// holds it (`SmFace::Test` 32, 38 and 39). [`split_pinched_loops`] cuts such a walk in two
+/// where an offset takes its sides apart.
+///
+/// The loops joined are the ones that cut makes: an outer loop and an inner one, into the outer
+/// one, or two inner ones. Loops that meet in more than one vertex part the face into pieces,
+/// each a face of its own, and stay as they are, as does a loop already at the vertex twice.
+///
+/// # Errors
+///
+/// [`SolidError::NotFound`] for a dangling id; a [`TopologyFailure::Defect`] for a loop use
+/// without mate, face use or vertex uses where the kernel links them.
+pub(crate) fn join_touching_loops(b: &mut Brep, f: FaceId) -> Result<bool> {
+    let Some(fu) = b.face(f)?.faceuse else {
+        return Ok(false);
+    };
+    let mut joined = false;
+    // every join takes a loop off the face
+    for _ in 0..b.faceuse(fu)?.loopuses.len() {
+        let touches = loop_touches(b, fu)?;
+        let mut found = None;
+        for (v, sides) in &touches {
+            if let Some(pair) = single_touch(b, *v, sides)? {
+                found = Some((pair, sides));
+                break;
+            }
+        }
+        let Some(((kept, gone), [one, other])) = found else {
+            break;
+        };
+        let walk: Vec<EdgeuseId> = one.iter().chain(other).copied().collect();
+        join_loops(b, &walk, kept, gone)?;
+        joined = true;
+    }
+    if joined {
+        b.refresh_cached_topology();
+    }
+    Ok(joined)
+}
+
+/// The loop uses of a touch at `v` that [`join_touching_loops`] joins, the one to keep first:
+/// `sides` are the edge uses of the two loops, each from `v` round to it. `None` for loops it
+/// leaves apart.
+fn single_touch(
+    b: &Brep,
+    v: VertexId,
+    sides: &[Vec<EdgeuseId>; 2],
+) -> Result<Option<(LoopuseId, LoopuseId)>> {
+    let mut vertices = [Vec::new(), Vec::new()];
+    let mut loops = [None, None];
+    for ((edgeuses, vertices), loop_) in sides.iter().zip(&mut vertices).zip(&mut loops) {
+        for &eu in edgeuses {
+            let vu = eu1::vertexuse(b, eu)?
+                .ok_or_else(|| pinch_defect("a loop edge use has no vertex use"))?;
+            vertices.push(b.vertexuse(vu)?.vertex);
+            *loop_ = eu1::loopuse(b, eu)?;
+        }
+    }
+    let [one, other] = &vertices;
+    let passes = |side: &[Option<VertexId>]| side.iter().filter(|&&w| w == Some(v)).count();
+    let shared: BTreeSet<_> = one.iter().filter(|w| other.contains(w)).collect();
+    if passes(one) != 1 || passes(other) != 1 || shared.len() != 1 {
+        return Ok(None);
+    }
+    let [Some(one), Some(other)] = loops else {
+        return Ok(None);
+    };
+    let orientation = |lu: LoopuseId| b.loopuse(lu).map(|record| record.orientation);
+    Ok(match (orientation(one)?, orientation(other)?) {
+        (OrientType::Same | OrientType::Opposite, OrientType::Opposite) => Some((one, other)),
+        (OrientType::Opposite, OrientType::Same) => Some((other, one)),
+        _ => None,
+    })
+}
+
+/// Makes `walk`, the edge uses of the loop uses `kept` and `gone` in the order of the joined
+/// loop, the loop of `kept`, and its reverse on the face's other side that of `kept`'s mate; the
+/// loop of `gone` is deleted.
+fn join_loops(b: &mut Brep, walk: &[EdgeuseId], kept: LoopuseId, gone: LoopuseId) -> Result<()> {
+    let mate_of = |b: &Brep, lu: LoopuseId| -> Result<LoopuseId> {
+        b.loopuse(lu)?
+            .mate
+            .ok_or_else(|| pinch_defect("a face's loop use has no mate"))
+    };
+    let (kept_mate, gone_mate) = (mate_of(b, kept)?, mate_of(b, gone)?);
+    let back: Vec<EdgeuseId> = walk
+        .iter()
+        .rev()
+        .map(|&eu| eu1::mate(b, eu)?.ok_or_else(|| pinch_defect("a loop edge use has no mate")))
+        .collect::<Result<_>>()?;
+    for (cycle, lu) in [(walk, kept), (&back, kept_mate)] {
+        link_cycle(b, cycle)?;
+        for &eu in cycle {
+            b.edgeuse_mut(eu)?.owner = EdgeuseOwner::Loopuse(Some(lu));
+        }
+    }
+    let gone_loop = b
+        .loopuse(gone)?
+        .loop_
+        .ok_or_else(|| pinch_defect("a face's loop use has no loop"))?;
+    for lu in [gone, gone_mate] {
+        let fu = b
+            .loopuse(lu)?
+            .faceuse
+            .ok_or_else(|| pinch_defect("a face's loop use has no face use"))?;
+        b.faceuse_mut(fu)?.loopuses.retain(|&l| l != lu);
+        b.remove_loopuse_record(lu)?;
+    }
+    b.remove_loop_record(gone_loop)?;
+    Ok(())
 }

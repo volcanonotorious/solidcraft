@@ -112,6 +112,7 @@ use crate::math::{Point2, Point3, Vec3, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQRT, PI}
 use crate::nurbs::b_spline_curve::{BSplineCurve, BoundingBoxRequest};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
+use crate::nurbs::knots::Side;
 use crate::query::brep::{self as qbrep, BoundingBoxOptions};
 use crate::query::edge as qedge;
 use crate::query::face::p1 as qface1;
@@ -2470,6 +2471,39 @@ pub(crate) fn ray_fire_with_bbox_and_solver<'e>(
         }
     }
 
+    // Not upstream (issue 36418): a face the edge only touches can lie between the edge and
+    // the ray, which is then on the side of that face it meets.
+    if let (PointClassType::Edge, Some(EntityRef::Edge(e))) =
+        (intersection.point_class(), intersection.object())
+    {
+        let bounded = edge::faces(&b, e, None)?;
+        let touching = (0..solutions.len())
+            .filter_map(|ii| solutions.get(ii))
+            .filter(|this| {
+                (this.start.solution_value - best.start.solution_value).abs() < scaled_zero
+            })
+            .filter_map(|this| match this.objects[0].map(cache_entity) {
+                Some(Ok(EntityRef::Face(f))) if !bounded.contains(&f) => Some((f, this)),
+                _ => None,
+            });
+        for (f, this) in touching {
+            let mut on_face = PointClassification::new(ray_zone_tol_3d);
+            on_face.load_from_intersection(
+                ray_zone_tol_3d,
+                EntityRef::Face(f),
+                &this.start,
+                0,
+                this.start.solution_value,
+            )?;
+            let on_edge = (e, intersection.t_param());
+            let on_face_at = (f, on_face.uv_param());
+            if touched_face_hides_edge(k, b.edit()?, on_edge, on_face_at, ray, ray_zone_tol_3d)? {
+                intersection = on_face;
+                break;
+            }
+        }
+    }
+
     // Not upstream (#22582): a ray that grazes a curved edge says nothing about the edge's
     // sectors, and the next ray is fired instead.
     if let (PointClassType::Edge, Some(EntityRef::Edge(e))) =
@@ -2518,6 +2552,74 @@ pub(crate) fn ray_fire_with_bbox_and_solver<'e>(
         region,
         intersection,
     })
+}
+
+/// Whether face `f` lies between the faces of edge `e` of `b` and `ray` (a unit direction) coming
+/// in on the edge at its curve parameter `t`: the face met at its parameters `uv` in the same hit,
+/// which the edge does not bound. A pocket whose rim just reaches a slope touches it along such an
+/// edge.
+///
+/// Turning about the edge from the way the ray came, the first sheet met bounds its region: one
+/// of the edge's faces, or one of the two halves of `f`. The edge's sector that holds the ray
+/// reaches to the first of the edge's faces either way, so a half of `f` comes before them on
+/// one side at least exactly when it lies in the same sector. `false` where it lies along one
+/// of the edge's faces or has no sector, and for a wire edge, which has none.
+///
+/// `f` has both halves only where the edge runs through its inside, to `tolerance`: hits tie over
+/// a longer distance than that, and a face that ends beside the edge (the flat of a ball cut
+/// just beside its seam) has none on the edge's other side. Such a face hides nothing.
+///
+/// # Errors
+///
+/// Those of the topology reads, the evaluations, the classification and the sectoring.
+fn touched_face_hides_edge(
+    k: &Kernel,
+    b: &mut Brep,
+    (e, t): (EdgeId, f64),
+    (f, uv): (FaceId, Point2),
+    ray: Vec3,
+    tolerance: f64,
+) -> Result<bool> {
+    if edge::is_wire(b, e)? {
+        return Ok(false);
+    }
+    let curve = b.edge(e)?.curve.as_ref();
+    let ends = curve
+        .ok_or(null_deref("edge without curve"))?
+        .evaluate(k, t, 1, true, true)?;
+    let (Some(&at), Some(&along)) = (ends.first(), ends.get(1)) else {
+        return Ok(false);
+    };
+    if face3::point_3d_classify(k, b, f, at, tolerance)? != PointClassType::Face {
+        return Ok(false);
+    }
+    let surface = b.face(f)?.surface.as_ref();
+    let normal = surface
+        .ok_or(null_deref("face without surface"))?
+        .evaluate_normal(k, uv, Side::Left, Side::Left)?;
+    let Some((_, half)) = normal.cross(along).length_and_unit() else {
+        return Ok(false);
+    };
+    // the sector of the edge that a line coming in along `direction` is in
+    let mut sector = |direction: Vec3| -> Result<Option<EdgeuseId>> {
+        let line = Curve::from(BSplineCurve::create_line_segment(3, at - direction, at)?);
+        let interval = line.natural_interval();
+        let found = edge::find_radial_sector_of_curve(
+            k,
+            b,
+            e,
+            t,
+            &line,
+            &interval,
+            OrientType::Opposite,
+            false,
+        )?;
+        Ok(found.radial_edgeuse)
+    };
+    let Some(of_ray) = sector(ray)? else {
+        return Ok(false);
+    };
+    Ok(sector(half)? == Some(of_ray) || sector(-half)? == Some(of_ray))
 }
 
 /// Whether `ray` (a unit direction) meets edge `e` of `b` at its curve parameter `t` too close

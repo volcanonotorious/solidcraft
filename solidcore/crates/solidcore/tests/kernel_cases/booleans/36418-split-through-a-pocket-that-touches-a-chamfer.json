@@ -1,0 +1,281 @@
+{
+  "area": "booleans",
+  "bodies": {},
+  "calls": [
+    {
+      "inputs": [],
+      "op": "revolve",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "angle": 6.283185307179586,
+        "cap": true,
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "profile": [
+          {
+            "line": {
+              "end": [
+                78.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                78.0,
+                0.0,
+                56.0
+              ],
+              "start": [
+                78.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                56.0,
+                0.0,
+                78.0
+              ],
+              "start": [
+                78.0,
+                0.0,
+                56.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                78.0
+              ],
+              "start": [
+                56.0,
+                0.0,
+                78.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                78.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b2"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 50.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                0.0,
+                0.0,
+                9.0
+              ],
+              "end": 2.214297435588181,
+              "radius": 75.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.9272952180016122
+            }
+          },
+          {
+            "line": {
+              "end": [
+                45.0,
+                60.0,
+                9.0
+              ],
+              "start": [
+                -45.0,
+                60.0,
+                9.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b1",
+        "b2"
+      ],
+      "op": "boolean",
+      "outputs": [
+        "b3"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "distance": 100.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                0.0,
+                100.0,
+                -10.0
+              ],
+              "start": [
+                0.0,
+                -100.0,
+                -10.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                100.0,
+                90.0
+              ],
+              "start": [
+                0.0,
+                100.0,
+                -10.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                -100.0,
+                90.0
+              ],
+              "start": [
+                0.0,
+                100.0,
+                90.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                -100.0,
+                -10.0
+              ],
+              "start": [
+                0.0,
+                -100.0,
+                90.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b3",
+        "b4"
+      ],
+      "op": "boolean",
+      "outputs": [
+        "b5"
+      ],
+      "params": {
+        "op": "intersect"
+      }
+    }
+  ],
+  "case": "36418-split-through-a-pocket-that-touches-a-chamfer",
+  "expected": {
+    "body_count": 1,
+    "method": "V = (disc - pocket) / 2, the part being its own mirror image in the plane x = 0. Disc: a cylinder of radius 78 and height 56 under a cone from radius 78 to 56, 22 high: pi 78^2 56 + (22 pi / 3)(78^2 + 78 56 + 56^2). Pocket: 50 times the circular segment of radius 75 beyond y = 60, 75^2 acos(60/75) - 60 45 = 919.693736962",
+    "source": "analytic",
+    "tolerance": {
+      "rel": 1e-09
+    },
+    "volume_mm3": 668706.7718825258
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "result": [
+    {
+      "body": "Half",
+      "made": "b5"
+    }
+  ],
+  "sources": [
+    "issue 36418"
+  ],
+  "ungraded": [],
+  "what": "a disc with a chamfered top edge and a pocket under the chamfer, whose top rim lies on the chamfer: there the material is a line thin. Cut in two by the plane of symmetry, through that line, the half has a cut face whose outer loop and pocket loop meet in one corner. It was refused for the touch; the two are one loop through the corner twice",
+  "why_not": []
+}

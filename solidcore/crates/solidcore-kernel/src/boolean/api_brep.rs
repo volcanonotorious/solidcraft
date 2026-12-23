@@ -95,7 +95,7 @@
 
 use crate::boolean::merge::MergeOptions;
 use crate::error::boolean::{BooleanFailure, BooleanStage};
-use crate::error::{Result, SolidError};
+use crate::error::{ignored, Result, SolidError};
 use crate::geom::a_object::BooleanOperation;
 use crate::kernel::Kernel;
 use crate::primitive::primitive_creation::model::PrimitiveModel;
@@ -103,6 +103,8 @@ use crate::primitive::primitive_creation::p1::PrimitiveCreation;
 use crate::surface::surface::Surface;
 use crate::topology::brep::p1::{self as brep_p1, BoundaryTessellation};
 use crate::topology::brep::p2::CopyNotifyState;
+use crate::topology::brep::vertex_fans::join_touching_loops;
+use crate::topology::face::assert_tests;
 use crate::topology::{Brep, EdgeId};
 
 /// The planar 2D boolean operations of [`boolean_2d`] (`Sm2DBooleanOperationType`).
@@ -1414,6 +1416,10 @@ fn move_seams_off_new_edges(k: &mut Kernel, b: &mut Brep, edges: &[EdgeId]) -> R
 /// faces the boolean did not change cost nothing; a test that cannot be run proves nothing and
 /// passes.
 ///
+/// Loops that meet in a vertex the merge gave both are no such contact: the face's boundary is
+/// one loop through the vertex twice, and they are joined into it first (issue 36418,
+/// [`join_touching_loops`]), unless that loop would run across itself.
+///
 /// # Errors
 ///
 /// [`BooleanFailure::FaceLoopsTouch`]; cancellation and unported calls of the test.
@@ -1430,15 +1436,14 @@ fn faces_loops_apart(k: &Kernel, b: &mut Brep, edges: &[EdgeId]) -> Result<()> {
             if crate::topology::face::p2::loops(b, f, false, None)?.len() < 2 {
                 continue;
             }
-            match crate::topology::face::assert_tests::assert_test_face38(k, b, f) {
-                Ok(false) => {
-                    return Err(SolidError::boolean(
-                        OP_BOOLEAN,
-                        BooleanFailure::FaceLoopsTouch,
-                    ));
-                }
-                Err(err) if err.is_unported_or_cancelled() => return Err(err),
-                Ok(true) | Err(_) => {}
+            let crosses = join_touching_loops(b, f)?
+                && ignored(assert_tests::loop_crosses_itself(k, b, f))?.unwrap_or(false);
+            let apart = ignored(assert_tests::assert_test_face38(k, b, f))?.unwrap_or(true);
+            if crosses || !apart {
+                return Err(SolidError::boolean(
+                    OP_BOOLEAN,
+                    BooleanFailure::FaceLoopsTouch,
+                ));
             }
         }
     }
