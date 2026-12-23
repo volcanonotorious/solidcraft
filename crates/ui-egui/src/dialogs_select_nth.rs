@@ -211,7 +211,8 @@ mod tests {
         form(&mut h).step = "0".into();
         h.frames(3);
         assert_eq!(h.app.highlighted().len(), 8);
-        assert!(commands(&h.app, &form(&mut h).clone(), &h.app.dialog.as_ref().unwrap().inputs.clone()).is_err());
+        let k = form(&mut h).clone();
+        assert!(commands(&h.app, &k, &h.app.dialog.as_ref().unwrap().inputs).is_err());
         form(&mut h).listed = true;
         form(&mut h).numbers = "1, 2; 4".into();
         h.frames(3);
@@ -236,7 +237,8 @@ mod tests {
         for wrong in ["", "one", "0", "1, -2", "1.5"] {
             form(&mut h).numbers = wrong.into();
             h.frames(2);
-            assert!(rule(&h.app, &form(&mut h).clone()).is_err(), "{wrong:?}");
+            let k = form(&mut h).clone();
+            assert!(rule(&h.app, &k).is_err(), "{wrong:?}");
         }
         h.step(&json!({"key": "Escape"})).unwrap();
         h.frames(3);
