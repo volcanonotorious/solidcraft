@@ -378,6 +378,9 @@ mod pulleys_tests;
 pub(crate) mod scan_align;
 mod script;
 mod section;
+mod select_protrusion;
+#[cfg(test)]
+mod select_protrusion_tests;
 mod selection;
 pub mod settings;
 mod shaft_spline;
@@ -1059,6 +1062,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(markups::COMMANDS.iter());
     v.extend(delete::COMMANDS.iter());
     v.extend(edit::COMMANDS.iter());
+    v.extend(select_protrusion::COMMANDS.iter());
     v.extend(selection::COMMANDS.iter());
     v.extend(named_selection::COMMANDS.iter());
     v.extend(clipboard::COMMANDS.iter());
