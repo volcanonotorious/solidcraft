@@ -23,7 +23,9 @@ use cad_geom::det::DetMath;
 extern crate solidcraft_kernel_solidcore as solidcraft_kernel;
 
 use solidcore_record::Vec3;
-use solidcraft_kernel::{ExportBody, ExportProduct, StepHeader, box_solid, cylinder, measure, step_export_bodies, step_export_products, step_import};
+use solidcraft_kernel::{
+    ExportBody, ExportProduct, LengthUnit, StepHeader, box_solid, cylinder, measure, step_export_bodies, step_export_products, step_import,
+};
 
 /// FNV-1a, 64 bits: a stable digest of the written text.
 fn digest(text: &str) -> String {
@@ -400,6 +402,7 @@ fn step_export_keeps_its_bytes_and_reads_back() {
         author: "a".into(),
         organization: "o".into(),
         description: "d".into(),
+        length_unit: LengthUnit::Millimetre,
     };
     let out = step_export_products(&products, 0, &header).unwrap();
     table.push(("(assembly)".into(), digest(&out)));
@@ -411,6 +414,24 @@ fn step_export_keeps_its_bytes_and_reads_back() {
     }
     let expected: Vec<(String, String)> = DIGESTS.iter().map(|(n, d)| ((*n).to_string(), (*d).to_string())).collect();
     assert_eq!(table, expected, "the export's bytes changed");
+    assert!(failures.is_empty(), "round trips: {failures:#?}");
+}
+
+/// #34015: each fixture written in inches, whose numbers are 25.4 times smaller, reads back as it
+/// does from its export in millimetres: the same faces of every kind of surface and curve, splines
+/// and their pcurves included, and the same volume.
+#[test]
+fn every_fixture_written_in_inches_reads_back() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut failures = Vec::new();
+    for name in fixtures(&root) {
+        let imp = step_import(&std::fs::read_to_string(root.join(&name)).unwrap()).unwrap();
+        let bodies: Vec<ExportBody> = imp.bodies.iter().map(|b| ExportBody { name: b.name.clone(), body: &b.body, color: b.color }).collect();
+        let out = step_export_bodies(&bodies, &StepHeader { length_unit: LengthUnit::Inch, ..Default::default() }).unwrap();
+        if let Err(e) = round_trip(&name, &measures(&imp.bodies), &out) {
+            failures.push(e);
+        }
+    }
     assert!(failures.is_empty(), "round trips: {failures:#?}");
 }
 

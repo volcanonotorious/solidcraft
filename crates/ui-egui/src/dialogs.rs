@@ -705,8 +705,11 @@ crate::dialog_descriptor::dialog_descriptors! {
             UrdfExport(crate::dialogs_urdf::UrdfExport),
             /// File › Export SDF Model… (`dialogs_sdf`).
             SdfExport(crate::dialogs_sdf::SdfExport),
+            /// File › Export › STEP options… (`toolbar::export_step`).
             StepExport {
                 named_selections: bool,
+                /// The unit the file is written in, by its place in `DESIGN_UNITS`; millimetres first.
+                units: usize,
             },
             Package(crate::dialogs_package::Package),
             ViewDxf {
@@ -10227,12 +10230,12 @@ pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
     if let Kind::SdfExport(f) = &d.kind {
         return crate::dialogs_sdf::run(app, f);
     }
-    if let Kind::StepExport { named_selections } = d.kind {
+    if let Kind::StepExport { named_selections, units } = d.kind {
         // A keyboard confirmation can arrive while a save is holding the picker.
         if !crate::toolbar::FileAction::Export("step").enabled(app) {
             return Err(tr!(app, "a file operation is in progress").to_string());
         }
-        crate::toolbar::export_step(app, named_selections);
+        crate::toolbar::export_step(app, named_selections, units);
         return Ok(());
     }
     if let Kind::Package(f) = &d.kind {

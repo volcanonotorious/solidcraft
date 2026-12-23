@@ -116,7 +116,14 @@ impl<'a> Found<'a> {
                 faces.entry(*origin).or_default().push((b, f));
             }
         }
-        let mm = ex.entities.iter().find(|(_, e)| e.has("LENGTH_UNIT")).and_then(|(id, _)| unit_scale(ex, *id, 0));
+        // The unit the points are in is the one a context assigns: a file in inches holds the
+        // millimetre an inch is defined by too, often before it.
+        let is_length = |id: &u64| ex.get(*id).is_some_and(|e| e.has("LENGTH_UNIT"));
+        let assigned = ex.entities.values().find_map(|e| {
+            let units = e.record("GLOBAL_UNIT_ASSIGNED_CONTEXT")?.first()?.as_list()?;
+            units.iter().filter_map(Param::as_ref_id).find(is_length)
+        });
+        let mm = assigned.or_else(|| ex.entities.keys().copied().find(is_length)).and_then(|id| unit_scale(ex, id, 0));
         let mut edge_faces: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut curve_ends = BTreeMap::new();
         let mut vertex_edges: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();

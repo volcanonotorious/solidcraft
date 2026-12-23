@@ -832,10 +832,9 @@ pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
         ],
     ));
     let mut cad = vec![row("file.export_step", tr!(app, "file_menu.step"), &key("file.export_step"), "export", shown)];
-    // Keep STEP and its shortcut going straight to Save, even when the design has face groups.
-    if app.session.named_face_selections().next().is_some() {
-        cad.push(row("export_step_options", tr!(app, "file_menu.step_options"), "", "export", FileAction::Export("step").enabled(app)));
-    }
+    // STEP and its shortcut go straight to Save, in millimetres; the unit and the names of the
+    // design's face groups are chosen here.
+    cad.push(row("export_step_options", tr!(app, "file_menu.step_options"), "", "export", FileAction::Export("step").enabled(app)));
     cad.push(row("export_iges", tr!(app, "file_menu.iges"), "", "export", shown));
     cad.push(row("file.export_view_dxf", tr!(app, "file_menu.view_dxf"), &key("file.export_view_dxf"), "export", shown));
     let mut exports = vec![
@@ -1026,7 +1025,7 @@ pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) {
             if app.dialog.is_some() {
                 crate::dialogs::cancel(app);
             }
-            app.dialog = Some(crate::dialogs::Dialog::new(crate::dialogs::Kind::StepExport { named_selections: false }, Vec::new()));
+            app.dialog = Some(crate::dialogs::Dialog::new(crate::dialogs::Kind::StepExport { named_selections: false, units: 0 }, Vec::new()));
         }
         "export_iges" => FileAction::Export("igs").run(app),
         "export_glb" => FileAction::Export("glb").run(app),
@@ -1313,16 +1312,22 @@ fn export_filename(app: &SolveApp, ext: &str) -> String {
     format!("{}.{ext}", crate::export_name::offered(app, body.as_deref(), &app.session.doc.name))
 }
 
-/// Only SolidCraft's STEP writer supports named faces. Leave the user's usual writer
-/// and assembly structure alone when the box is clear.
-pub(crate) fn export_step(app: &mut SolveApp, named_selections: bool) {
-    if !named_selections {
+/// Only SolidCraft's STEP writer supports named faces and other units (`units`, a place in
+/// `DESIGN_UNITS`) than millimetres. Leave the user's usual writer and assembly structure alone
+/// when neither is asked for.
+pub(crate) fn export_step(app: &mut SolveApp, named_selections: bool, units: usize) {
+    let units = solidcraft_engine::schema::browser::DESIGN_UNITS.get(units).copied().unwrap_or("mm");
+    if !named_selections && units == "mm" {
         return export_as(app, "step", None);
     }
     let name = export_filename(app, "step");
-    app.pick_save(&name, &["step"], |app, path| {
+    app.pick_save(&name, &["step"], move |app, path| {
         if let Some(path) = path {
-            crate::file_load::export_command(app, &path, "file.export_step", json!({"named_selections": true}), true);
+            let mut params = json!({"units": units, "instance_suffix": app.preferences.step_export_instance_suffix});
+            if named_selections {
+                params["named_selections"] = json!(true);
+            }
+            crate::file_load::export_command(app, &path, "file.export_step", params, true);
         }
     });
 }
@@ -4409,7 +4414,7 @@ mod header_report_tests {
     }
 
     #[test]
-    fn step_export_offers_saved_face_names_only_when_available() {
+    fn step_export_options_offer_saved_face_names_only_when_available() {
         fn options_enabled(rows: &[crate::ui_kit::Item]) -> Option<bool> {
             rows.iter().find_map(|row| if row.id == "export_step_options" { Some(row.enabled) } else { options_enabled(&row.children) })
         }
@@ -4418,7 +4423,12 @@ mod header_report_tests {
         h.app.run("solid.box", json!({"length":14,"width":14,"height":8,"body_name":"Air"})).unwrap();
         h.app.session.doc_mut().name = "Airbox".into();
         h.app.run("named_selection.save", json!({"name":"parts","items":[{"type":"body","name":"Air"}]})).unwrap();
-        assert_eq!(options_enabled(&file_rows(&h.app)), None);
+        // With no faces selected, the options are the unit of the file alone.
+        run_file_row(&mut h.app, "export_step_options");
+        h.frames(3);
+        assert!(crate::scenario::handle_at("dialog:step:units").is_some());
+        assert!(crate::scenario::handle_at("dialog:step:named_selections").is_none());
+        crate::dialogs::cancel(&mut h.app);
         let faces: Vec<_> = (0..6).map(|index| json!({"type":"face","body":"Air","index":index})).collect();
         h.app.run("named_selection.save", json!({"name":"outer","items":faces})).unwrap();
         h.app.disk_prompt = true;
@@ -4439,7 +4449,7 @@ mod header_report_tests {
             h.call("ui.resize", json!({"width":width,"height":height}));
             run_file_row(&mut h.app, "export_step_options");
             h.frames(3);
-            assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::StepExport { named_selections: false })));
+            assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::StepExport { named_selections: false, units: 0 })));
             assert!(crate::scenario::handle_at("dialog:step:named_selections").is_some());
             if checked {
                 h.step(&json!({"click":{"handle":"dialog:step:named_selections"}})).unwrap();
@@ -4457,6 +4467,39 @@ mod header_report_tests {
             assert_eq!(text.matches("ADVANCED_FACE('outer',").count(), if checked { 6 } else { 0 });
             assert_eq!(text.matches("ADVANCED_FACE('',").count(), if checked { 0 } else { 6 });
         }
+    }
+
+    /// #34015: File › Export › STEP options… writes the file in the unit chosen there. A block 254 mm
+    /// long is 10 in the numbers of an inch file, which says so; STEP itself still writes
+    /// millimetres, and so do the options opened again.
+    #[test]
+    fn step_export_options_write_the_file_in_the_unit_chosen() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length":254,"width":254,"height":254})).unwrap();
+        h.app.session.doc_mut().name = "Block".into();
+        let path = h.dir.join("Block.step");
+        let export = |h: &mut crate::scenario::Harness, units: Option<usize>| {
+            run_file_row(&mut h.app, "export_step_options");
+            h.frames(3);
+            if let (Some(chosen), Some(crate::dialogs::Kind::StepExport { units, .. })) = (units, h.app.dialog.as_mut().map(|d| &mut d.kind)) {
+                *units = chosen;
+            }
+            h.frames(3);
+            h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
+            h.frames(3);
+            h.settle();
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let inches = solidcraft_engine::schema::browser::DESIGN_UNITS.iter().position(|u| *u == "in").unwrap();
+        let text = export(&mut h, Some(inches));
+        assert!(text.contains("CONVERSION_BASED_UNIT('INCH'") && text.contains("(0.0,0.0,10.0)") && !text.contains("254.0"), "{text}");
+        let text = export(&mut h, None);
+        assert!(!text.contains("CONVERSION_BASED_UNIT") && text.contains("(0.0,0.0,254.0)"), "{text}");
+        run_file_row(&mut h.app, "file.export_step");
+        h.frames(3);
+        h.settle();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().matches("CONVERSION_BASED_UNIT").count(), 0);
     }
 
     /// File › Export MJCF… offers the usual `.xml` name and writes MuJoCo's format there, which a

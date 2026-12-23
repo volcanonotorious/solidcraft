@@ -109,9 +109,29 @@ fn every_kind() -> (Vec<Body>, StepPmi) {
 }
 
 fn export(bodies: &[Body], pmi: &StepPmi) -> crate::StepExport {
+    export_in(crate::LengthUnit::Millimetre, bodies, pmi)
+}
+
+/// [`export`], the file in `length_unit`.
+fn export_in(length_unit: crate::LengthUnit, bodies: &[Body], pmi: &StepPmi) -> crate::StepExport {
     let names = ["Block", "Pin", "Pin 2"];
     let bodies: Vec<ExportBody> = bodies.iter().zip(names).map(|(body, name)| ExportBody { name: name.into(), body, color: None }).collect();
-    step_export_bodies_with_pmi(&bodies, &StepHeader::default(), |_, _| String::new(), pmi).unwrap()
+    step_export_bodies_with_pmi(&bodies, &StepHeader { length_unit, ..StepHeader::default() }, |_, _| String::new(), pmi).unwrap()
+}
+
+/// `pmi` with its lengths and angles to nine decimals: a length written in another unit comes back
+/// within a rounding of itself.
+fn to_nine_decimals(pmi: &StepPmi) -> StepPmi {
+    let near = |x: f64| (x * 1e9).round() / 1e9;
+    let mut pmi = pmi.clone();
+    for t in &mut pmi.tolerances {
+        t.value_mm = near(t.value_mm);
+    }
+    for d in &mut pmi.dimensions {
+        d.value = near(d.value);
+        d.deviations = d.deviations.map(|limits| limits.map(near));
+    }
+    pmi
 }
 
 /// `pmi` with each item renamed by `rename`.
@@ -154,6 +174,32 @@ fn the_pmi_the_writer_writes_reads_back_as_given() {
         PmiItem::Vertex(v) => PmiItem::Vertex(PmiVertex { body: 0, vertex: written.vertex_ids[v.body][v.vertex] as usize }),
     });
     assert_eq!(read, ids);
+}
+
+/// #34015: a file written in another unit gives the same annotations in millimetres and radians:
+/// its zones, sizes, distances and limits are in the unit the file's context names, not in the
+/// millimetres an inch is defined by, and its angles are not scaled.
+#[test]
+fn the_pmi_of_an_export_in_any_unit_reads_back_as_given() {
+    use crate::LengthUnit::{Centimetre, Foot, Inch, Metre};
+    let (bodies, pmi) = every_kind();
+    for unit in [Centimetre, Metre, Inch, Foot] {
+        let written = export_in(unit, &bodies, &pmi);
+        let ids = renamed(&pmi, |item| match item {
+            PmiItem::Face(f) => PmiItem::Face(PmiFace { body: 0, face: written.face_ids[f.body][f.face] as usize }),
+            PmiItem::Centre(f) => PmiItem::Centre(PmiFace { body: 0, face: written.face_ids[f.body][f.face] as usize }),
+            PmiItem::Edge(e) => PmiItem::Edge(PmiEdge { body: 0, edge: written.edge_ids[e.body][e.edge] as usize }),
+            PmiItem::Vertex(v) => PmiItem::Vertex(PmiVertex { body: 0, vertex: written.vertex_ids[v.body][v.vertex] as usize }),
+        });
+        let (read, not_read) = read_ids(&p21::parse(&written.text).unwrap());
+        assert_eq!(not_read, Vec::<String>::new(), "{unit:?}");
+        assert_eq!(to_nine_decimals(&read), to_nine_decimals(&ids), "{unit:?}");
+        // On the imported bodies too: the vertex is found where it is.
+        let imported = crate::step_import(&written.text).unwrap();
+        let read = step_read_pmi(&written.text, &imported.bodies).unwrap();
+        assert_eq!(read.not_read, Vec::<String>::new(), "{unit:?}");
+        assert_eq!((read.pmi.datums.len(), read.pmi.dimensions.len(), read.pmi.tolerances.len()), (2, 6, 6), "{unit:?}");
+    }
 }
 
 /// RFC 0025 S4: export, import, read: every annotation comes back on the imported faces, edges

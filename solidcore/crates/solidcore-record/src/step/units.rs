@@ -34,6 +34,40 @@ pub struct Units {
     pub ang: f64,
 }
 
+/// A length unit a STEP file can be written in. The record's own lengths are millimetres.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LengthUnit {
+    /// The millimetre, an SI unit.
+    #[default]
+    Millimetre,
+    /// The centimetre, an SI unit.
+    Centimetre,
+    /// The metre, an SI unit.
+    Metre,
+    /// The international inch, 25.4 mm: a conversion-based unit.
+    Inch,
+    /// The international foot, 304.8 mm: a conversion-based unit.
+    Foot,
+}
+
+impl LengthUnit {
+    /// The millimetres in one of this unit, exactly.
+    pub const fn mm(self) -> f64 {
+        match self {
+            Self::Millimetre => 1.0,
+            Self::Centimetre => 10.0,
+            Self::Metre => 1000.0,
+            Self::Inch => 25.4,
+            Self::Foot => 304.8,
+        }
+    }
+
+    /// A length of `mm` millimetres in this unit: the same number for the millimetre.
+    pub fn of_mm(self, mm: f64) -> f64 {
+        mm / self.mm()
+    }
+}
+
 impl Default for Units {
     /// Millimetres and radians.
     fn default() -> Self {

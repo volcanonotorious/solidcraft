@@ -27,6 +27,7 @@ fn schemas_and_the_key_check_agree() {
             "pmi",
             "stamp",
             "structure",
+            "units",
             "visible_only",
         ],
     );
@@ -84,6 +85,7 @@ fn schemas_and_the_key_check_agree() {
             "stamp",
             "static",
             "tendons",
+            "units",
             "velocity",
             "visible_only",
             "writer",

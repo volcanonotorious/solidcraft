@@ -1027,15 +1027,21 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         Kind::SaveMesh(k) => enter |= crate::dialogs_save_mesh::rows(app, host, k, &mut d.inputs),
         Kind::UrdfExport(f) => enter |= crate::dialogs_urdf::rows(host, f),
         Kind::SdfExport(f) => crate::dialogs_sdf::rows(host, f),
-        Kind::StepExport { named_selections } => {
-            enter |= render(
-                host,
-                [
+        Kind::StepExport { named_selections, units } => {
+            let mut fields = vec![
+                Field::choice("step_units", tr!(app, "ui.units"), units, &solidcraft_engine::schema::browser::DESIGN_UNITS)
+                    .target("dialog:step:units")
+                    .with_help(tr!(app, "step_export.units_help")),
+            ];
+            // Only a design with saved face selections has names to write.
+            if app.session.named_face_selections().next().is_some() {
+                fields.push(
                     Field::toggle("named_selections", tr!(app, "step_export.named_selections"), named_selections)
                         .target("dialog:step:named_selections"),
-                    Field::content("step_names_help", crate::tool_form::Content::Note(tr!(app, "step_export.named_selections_help"))),
-                ],
-            )
+                );
+                fields.push(Field::content("step_names_help", crate::tool_form::Content::Note(tr!(app, "step_export.named_selections_help"))));
+            }
+            enter |= render(host, fields)
         }
         Kind::Package(f) => crate::dialogs_package::rows(host, f),
         Kind::ViewDxf { dashed, tolerance, zero_origin } => crate::dialogs_view_dxf::rows(app, host, dashed, tolerance, zero_origin),

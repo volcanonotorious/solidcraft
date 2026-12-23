@@ -87,6 +87,12 @@ body's colour and each face's own colour, but without the bodies' names, and IGE
 named and in its colour, as cadmpeg's IGES writer writes no assemblies. The reply's warnings say what
 the file leaves out.
 
+A STEP file is written in millimetres. To write it in centimetres, metres, inches or feet, choose
+**File → Export → CAD & 2D → STEP options…** and pick the unit, or pass `units` (`mm`, `cm`, `m`, `in` or
+`ft`) to `file.export_step`, or to `file.export` for a STEP file. The file names the unit, and every length in it
+is in that unit, so the part is the same size in each; the design's own units don't change it.
+SolidCraft's own writer does this, so `units` is refused with `writer: "cadmpeg"`.
+
 When you insert a STEP assembly with `file.insert_step`, the file becomes a component in the
 design. Exporting the whole design adds a level above that component. To keep the same assembly
 depth across repeated imports and exports, call `file.export_step` with
