@@ -532,6 +532,21 @@ pub fn like_features(b: &Body) -> Result<Vec<Vec<RoundFeature>>> {
         .collect())
 }
 
+/// The faces of the boss, rib or wing that face `face` of `b` is on, `face` among them, and the
+/// faces it stands on, each ascending; `None` where it is on none. Faces that turn by no more than
+/// `smooth` radians across an edge run on into each other there. Solidcore's
+/// [`solidcore_ops::protrusion::protrusion`], whose documentation gives the rules.
+///
+/// # Errors
+///
+/// [`KernelError::Failed`] for a mesh body.
+pub fn protrusion_faces(b: &Body, face: usize, smooth: f64) -> Result<Option<(Vec<usize>, Vec<usize>)>> {
+    if b.is_mesh() {
+        return Err(KernelError::Failed("protrusion faces: a mesh body".into()));
+    }
+    Ok(solidcore_ops::protrusion::protrusion(b.record(), face, smooth).map(|p| (p.faces, p.bases)))
+}
+
 /// A face's analytic surface as ops' surface of revolution (a plane included).
 fn revolved(surface: Option<FaceSurface>) -> Option<Revolved> {
     Some(match surface? {

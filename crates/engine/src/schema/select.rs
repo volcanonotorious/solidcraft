@@ -1,6 +1,6 @@
 //! Contracts and result types for the selection commands in `cmd/edit.rs`: `select.set`,
 //! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`, `select.sharp_edges` and
-//! `select.parallel_edges`.
+//! `select.parallel_edges`; and for `select.protrusion` (`cmd/select_protrusion.rs`).
 //!
 //! `select.set` reads `items` and `add` from the raw JSON. Each item reads as the handler reads
 //! it ([`read_item`] is the handler's own first step, so a call the handler takes is a call the
@@ -226,6 +226,43 @@ pub struct EdgeLoopResult {
     pub face: usize,
     /// The loop's edges, in the order the loop runs, each once.
     pub edges: Vec<usize>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Select the faces of the boss, rib or wing one face is on (#18101): all the faces that stand on
+/// the same base face, judged on the body's exact surfaces, never on its mesh. `body` and `face`
+/// name the face together; without them, the last selected face. Taken along: the fillet round the
+/// foot, blind holes in the protrusion, and smaller bosses on it. Left out: the base face, and a
+/// face the protrusion shares with the base, such as a hole bored on through the base or a side
+/// flush with the base's. Of two bosses stacked, a face of the upper one gives the upper one
+/// alone, a face of the lower one gives both. Refused, with the selection left as it was, for a
+/// face that stands on nothing (a plain box, the base itself, a pocket's floor), and for mesh and
+/// surface bodies. Not an undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct ProtrusionParams {
+    /// The name of a solid body in the design. Given with `face`; default: the body of the last selected face.
+    pub body: Option<String>,
+    /// The index of a face of that body, on the protrusion. Given with `body`; default: the last selected face.
+    pub face: Option<usize>,
+    /// Add the faces to the current selection instead of replacing it. Default: false.
+    pub add: Option<bool>,
+}
+
+/// What `select.protrusion` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProtrusionResult {
+    /// How many items are selected now.
+    pub selected: usize,
+    /// The body whose faces were selected.
+    pub body: String,
+    /// The protrusion's faces, in index order.
+    pub faces: Vec<usize>,
+    /// The faces it stands on, which are not selected: more than one for a gusset between two walls.
+    pub base: Vec<usize>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

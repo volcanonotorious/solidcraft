@@ -7,7 +7,7 @@
 use solidcore::eval::query as k;
 pub use solidcore::eval::query::{AxialExtent, EdgeBend};
 use solidcore_convert::{record_vec3, vec3};
-use solidcore_record::brep::{Brep, Loop, Shell};
+use solidcore_record::brep::{Brep, Face, Loop, Shell, Surface};
 use solidcore_record::Vec3;
 
 /// One stretch of an edge on a body's outline ([`Query::outline_stretches`]).
@@ -60,7 +60,7 @@ pub fn kernel_record(record: &Brep) -> k::Record {
         .zip(forward)
         .map(|(f, forward)| k::Face {
             deviation: match &f.surface {
-                solidcore_record::brep::Surface::Blend { definition } => {
+                Surface::Blend { definition } => {
                     use solidcore_record::brep::blend::BlendDefinition;
                     match definition.as_ref() {
                         BlendDefinition::Procedural(d) => Some(d.bound),
@@ -70,7 +70,7 @@ pub fn kernel_record(record: &Brep) -> k::Record {
                         BlendDefinition::BlendOffset(_) => None,
                     }
                 }
-                solidcore_record::brep::Surface::Sweep { definition } => Some(definition.bound),
+                Surface::Sweep { definition } => Some(definition.bound),
                 _ => Some(0.0),
             },
             parameters: solidcore_convert::surface(f.parameters()).ok(),
@@ -101,7 +101,41 @@ pub fn kernel_record(record: &Brep) -> k::Record {
     k::Record { edges, faces }
 }
 
+/// The surface to read `face`'s shape on, and whether its natural normal is turned against that of
+/// [`Face::parameters`]: the plane, cylinder, cone, sphere or torus the face is, whose answers are
+/// closed forms, else its parameters.
+#[must_use]
+pub fn shape(face: &Face) -> (&Surface, bool) {
+    let analytic = matches!(
+        face.surface,
+        Surface::Plane { .. }
+            | Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Sphere { .. }
+            | Surface::Torus { .. }
+    );
+    match analytic.then(|| crate::label::form_turns(face)).flatten() {
+        Some(turned) => (&face.surface, turned),
+        None => (face.parameters(), false),
+    }
+}
+
 impl<'a> Query<'a> {
+    /// The record made ready with each face on its [`shape`]. Its points, normals and distances are
+    /// those of [`Query::new`], found much faster on many faces; a face's parameters are the
+    /// shape's, so nothing that reads its loops may be asked.
+    #[must_use]
+    pub fn of_shapes(record: &'a Brep) -> Query<'a> {
+        let mut read = kernel_record(record);
+        for (face, of) in read.faces.iter_mut().zip(&record.faces) {
+            let (surface, turned) = shape(of);
+            face.parameters = solidcore_convert::surface(surface).ok();
+            face.forward = face.forward.map(|forward| forward != turned);
+        }
+        let inner = k::Query::new(read);
+        Query { record, inner }
+    }
+
     /// The record made ready. A curve or surface the conversion refuses (geometry too deep) is
     /// one the queries cannot evaluate, as a malformed one.
     #[must_use]

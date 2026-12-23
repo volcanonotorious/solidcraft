@@ -1,0 +1,12 @@
+{
+  "en": { "cmd.select.protrusion": "Select Protrusion Faces" },
+  "ar": { "cmd.select.protrusion": "تحديد أوجه النتوء" },
+  "de": { "cmd.select.protrusion": "Flächen des Vorsprungs auswählen" },
+  "es": { "cmd.select.protrusion": "Seleccionar caras del saliente" },
+  "fr": { "cmd.select.protrusion": "Sélectionner les faces de la saillie" },
+  "he": { "cmd.select.protrusion": "בחירת פאות הבליטה" },
+  "ja": { "cmd.select.protrusion": "突起の面を選択" },
+  "ko": { "cmd.select.protrusion": "돌출부 면 선택" },
+  "vi": { "cmd.select.protrusion": "Chọn các mặt của phần nhô" },
+  "zh": { "cmd.select.protrusion": "选择凸起的面" }
+}

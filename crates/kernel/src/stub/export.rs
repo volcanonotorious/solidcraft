@@ -71,6 +71,14 @@ pub fn like_features(b: &Body) -> Result<Vec<Vec<RoundFeature>>> {
     refused("like features")
 }
 
+/// The faces of the protrusion that face `face` of `b` is on, and those it stands on.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn protrusion_faces(b: &Body, face: usize, smooth: f64) -> Result<Option<(Vec<usize>, Vec<usize>)>> {
+    refused("protrusion faces")
+}
+
 /// STEP text for the given bodies as one part, written as `system`.
 ///
 /// # Errors
