@@ -255,7 +255,7 @@ impl SrfIndex {
     }
 }
 
-const fn pick<T>(a: &[T; 2], s: SrfIndex) -> &T {
+pub(super) const fn pick<T>(a: &[T; 2], s: SrfIndex) -> &T {
     match s {
         SrfIndex::First => &a[0],
         SrfIndex::Second => &a[1],

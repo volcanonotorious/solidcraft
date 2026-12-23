@@ -372,7 +372,18 @@ In the port (`do_intersection_with_caches`, `intersect/surface_intersector/p5.rs
 
 The 5 and 2 degree thresholds are where interior loops go missing: a small loop between nearly
 tangent surfaces has every seed below them. The port (WR-79) traces such
-seeds on probation and keeps the trace only as a closed crossing loop larger than twice the tolerance.
+seeds on probation and keeps the trace as a closed crossing loop larger than twice the tolerance.
+An open trace is kept too, when it leaves a point where the surfaces touch, as one of the two curves
+that cross there, the surfaces part by more than the tolerance to both sides of it somewhere along
+it, and no other seed gave the same curve: a ball in the end of a tube of its own radius, cut a
+degree off square, meets the wall in
+two half circles whose every seed is under the thresholds. To second order the surfaces stand
+`a w + c w²/2` apart at the distance `w` beside the curve (`a` the sine of the normals' angle, `c` the
+difference of the normal curvatures across it), which turns back at `a²/(2|c|)` on the side the two
+terms differ in sign; that height is what is held against the tolerance.
+A shallow open trace from boundary to boundary, with no such point, is not kept: an edge that weaves
+about the other surface by the error of its own fit leaves such slivers beside it, and the imprint
+takes the edge for them (docs/booleans.md, "An edge that weaves about a face").
 
 In `ssi` (`ssi/src/intersect.rs`, `piece.rs`) completeness is proved instead of seeded:
 1. each B-spline is cut into rational Bézier pieces by knot insertion [12];
@@ -496,7 +507,9 @@ point, two a tangent curve, more a singularity whose directions are the indicatr
 (preferring one into both domains at a start, else the one closest to the previous direction).
 Directions count as one only when they are the same one, to about 0.08°: upstream's 25.8° window read
 two close branches as a tangent curve (#2695).
-Equal umbilical curvatures are a coincidence. It runs on start points and on points the corrector
+Equal umbilical curvatures are a coincidence. A sphere's curvature is read from its radius: at a pole
+its partials vanish and what they give is rounding, so two curves that cross there got directions up to
+a quarter turn off. It runs on start points and on points the corrector
 lands on, not on every point the marcher passes, so the base marcher steps straight through a branch
 point. The fork's fixes, all always on:
 
@@ -701,7 +714,7 @@ and why the approximation tolerance is half of it.
 | plane a hair off a cylinder wall | two lines microns apart instead of one tangent line | fixed (WR-510): within either face's zone tolerance it is one tangent line when that line lies in the face's sweep, else the crossings are tested | | |
 | an eccentric ellipse | a point's angle read with the affine `atan2(rx/ry y, x)` lies along the curve from its foot by about e (rx/ry) \|sin t cos t\| for a point e off it: micrometres to millimetres on the section of a plane a hair off a long cylinder's axis, so trims stop short | fixed: a point's angle on an ellipse (`STEPInversion`, an open arc's own end angles, a plane section's trim ends, a record's parameter) is its nearest point's (`foot_angle`, a bracketed solve after Eberly); a circle keeps its affine angle. A conic form's turn (`conic_turn`) is still read in the affine frame | | the plane/cylinder parallel band, an angle with no length, is still open: its lines along the axis leave a tilted plane by the height times the angle |
 | near-miss seam | an intersection runs within tolerance of a closed surface's seam | the curve and its trims end near but not on the seam: `SmFace::Test #36` "Face Near missing Seam", or `make_faceuse` 1001 | curves split at the seam by `solidcore-ssi` | #2538, #2537, cause not traced |
-| curve across a pole | the UV coordinate along a collapsed edge names no point | the pole point keeps its tangent (WR-550); a trace point on the degenerate boundary is the pole, with the pole's foot on the other surface (`place_at_pole`), and its singular parameter is the limit along the curve's tangent (`pole_singular_parameter`), also where the pole lies only within the tolerance of the curve | split at the pole; placed by its approach; the pole divided out of the field | |
+| curve across a pole | the UV coordinate along a collapsed edge names no point | the pole point keeps its tangent (WR-550); a trace point on the degenerate boundary is the pole, with the pole's foot on the other surface (`place_at_pole`), and its singular parameter is the limit along the curve's tangent (`pole_singular_parameter`), also where the pole lies only within the tolerance of the curve; a point of tangency found beside a ball's pole that is itself one is that pole (`pole_beside`) | split at the pole; placed by its approach; the pole divided out of the field | |
 | empty trace reversed (#17 gap 4) | `SM_ERR_NULL_POINTER` | not traced back: a trace that produced no points is not reversed (WR-80, `surface_intersector/p4.rs`, `p5.rs`, `adv_surface_intersector.rs`) | | |
 | trace that never ends | 5000 points, or a creeping boundary trace | an error at 5000; `ssi_start_loop_trace_budget` bounds all start points | `Error::Unfinished` at 100,000 steps; pair budget 2,000,000 | |
 
