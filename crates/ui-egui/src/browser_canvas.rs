@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
-use crate::ui_kit;
+use crate::ui_kit::{self, BackingTooltipExt as _};
 use crate::viewport::Proj;
 use solidcraft_engine::cmd::{PreparedTrace, TracePlacement};
 use solidcraft_engine::doc::ids::ObjectId;
@@ -749,12 +749,90 @@ pub(crate) fn lost_frame(doc: &solidcraft_engine::doc::Document, c: &solidcraft_
     doc.feature(anchor.sketch).is_none().then(|| tr!("browser.canvas_sketch_gone").to_string())
 }
 
+/// Is Edit Canvas taking the image's new plane from a click in the view? The card says so, not
+/// `app.tool`, which is empty while the tool handles that click.
+pub(crate) fn picking_plane(app: &SolveApp) -> bool {
+    app.tree.canvas_panel.as_ref().is_some_and(|panel| panel.takes_plane)
+}
+
+fn plane_tool_runs(app: &SolveApp) -> bool {
+    app.tool.as_ref().is_some_and(|tool| tool.cmd == "canvas.edit")
+}
+
+/// Take the open card's image to the plane or face clicked next.
+pub(crate) fn pick_plane(app: &mut SolveApp) {
+    app.tool = crate::tools::Tool::for_command("canvas.edit");
+    if let Some(panel) = app.tree.canvas_panel.as_mut() {
+        panel.takes_plane = true;
+    }
+}
+
+/// Stop taking a plane: the card it was for has closed, or the click is no longer wanted.
+fn stop_picking_plane(app: &mut SolveApp) {
+    if plane_tool_runs(app) {
+        app.tool = None;
+    }
+    if let Some(panel) = app.tree.canvas_panel.as_mut() {
+        panel.takes_plane = false;
+    }
+}
+
+/// Esc while the card waits for a plane ends that pick and leaves the card open. Whether it did.
+pub(crate) fn cancel_plane_pick_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    if !plane_tool_runs(app) || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return false;
+    }
+    stop_picking_plane(app);
+    app.esc_handled = true;
+    app.last_escape = None;
+    true
+}
+
+/// Why `c` can't go to another plane here: the plane is given in the component it belongs to.
+pub(crate) fn plane_refused(app: &SolveApp, c: &Canvas) -> Option<String> {
+    (c.component != app.session.active_component).then(|| tr!("browser.canvas_other_component").to_string())
+}
+
+/// Move the open card's image to `plane` (as `canvas.edit` takes it), as an undo step of its own.
+/// Whether the tool taking the plane is done: false when the plane was refused.
+pub(crate) fn move_to_plane(app: &mut SolveApp, plane: Value) -> bool {
+    let Some(canvas) = app.tree.canvas_panel.as_ref().map(|panel| panel.canvas) else { return true };
+    if app.run("canvas.edit", json!({ "canvas": canvas, "plane": plane })).is_err() {
+        return false;
+    }
+    let depth = app.session.undo.len();
+    if let Some(panel) = app.tree.canvas_panel.as_mut() {
+        panel.depth = depth;
+        panel.takes_plane = false;
+    }
+    true
+}
+
+/// The plane `c` lies on, in the words of the Redefine Sketch Plane panel. A canvas on Front, or
+/// moved to a plane that faces the other way, keeps that plane turned over to stay upright: that is
+/// not said, as the image's own side is what shows.
+fn plane_text(app: &SolveApp, c: &Canvas) -> String {
+    let mut plane = &c.plane;
+    while let solidcraft_engine::doc::PlaneRef::Flipped { base, .. } = plane {
+        plane = base;
+    }
+    crate::sketch_attachment_ui::plane_description(&app.session.doc, plane)
+}
+
 pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
-    let Some(mut m) = app.tree.canvas_panel.clone() else { return };
-    let Some(c) = app.session.doc.canvases.iter().find(|c| c.id == m.canvas).cloned() else {
-        app.tree.canvas_panel = None;
+    let Some(mut m) = app.tree.canvas_panel.clone() else {
+        stop_picking_plane(app);
         return;
     };
+    let Some(c) = app.session.doc.canvases.iter().find(|c| c.id == m.canvas).cloned() else {
+        app.tree.canvas_panel = None;
+        stop_picking_plane(app);
+        return;
+    };
+    let taking_plane = plane_tool_runs(app);
+    if taking_plane && (m.trace || m.picks_points() || c.anchor.is_some()) {
+        stop_picking_plane(app);
+    }
     if m.trace {
         match poll_tracing(app, &m) {
             Some(Ok(())) => {
@@ -774,6 +852,8 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
     // "Follow a frame in the sketch" clicked: Some(true) ties the image to a construction
     // rectangle in a sketch (Frame Sketch), Some(false) sets it free again (#18405).
     let mut follow: Option<bool> = None;
+    // The Plane row clicked: the next click in the view gives the image's new plane.
+    let mut plane_clicked = false;
     // Edit Sketch clicked: the sketch whose frame the image follows.
     let mut open_sketch: Option<u64> = None;
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
@@ -885,6 +965,19 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
                 if ui_kit::checkbox_row(ui, "canvas_follow_frame", tr!("browser.canvas_follow_frame"), false) {
                     follow = Some(true);
                 }
+                let text = plane_text(app, &c);
+                plane_clicked = ui_kit::row(ui, solidcraft_ui_text::tr_label("Plane"), |ui| {
+                    let field = ui_kit::selection_field(ui, &text, ui_kit::Selection { active: taking_plane, filled: true });
+                    // A screen reader hears the plane too, not only the row's label.
+                    field.widget_info(|| {
+                        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), solidcraft_ui_text::tr_label("Plane"));
+                        info.current_text_value = Some(text.clone());
+                        info
+                    });
+                    let field = field.backing_on_hover_text(tr!("browser.canvas_plane_tip"));
+                    crate::scenario::publish_handle("dialog:Plane", field.rect.center());
+                    field.clicked()
+                });
                 let (mut x, mut y, mut w, mut h, mut ang, mut op, mut flip) =
                     (c.center.x, c.center.y, c.width, c.height(), c.angle.to_degrees(), c.opacity, c.flip);
                 let mut changed = false;
@@ -936,6 +1029,17 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
             let keep = app.session.undo.get(m.depth).cloned();
             app.session.undo.truncate(m.depth);
             app.session.undo.extend(keep);
+        }
+    }
+    if plane_clicked {
+        if taking_plane {
+            stop_picking_plane(app);
+        } else if c.locked {
+            app.set_status(tr!("browser.canvas_locked"), true);
+        } else if let Some(why) = plane_refused(app, &c) {
+            app.set_status(why, true);
+        } else {
+            pick_plane(app);
         }
     }
     match follow {
@@ -999,7 +1103,14 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         }
         return;
     }
-    app.tree.canvas_panel = if closed || action == ui_kit::Action::Cancel { None } else { Some(m) };
+    app.tree.canvas_panel = if closed || action == ui_kit::Action::Cancel {
+        stop_picking_plane(app);
+        None
+    } else {
+        // Another tool, or the pick's own end, may have taken its place since the last frame.
+        m.takes_plane = plane_tool_runs(app);
+        Some(m)
+    };
 }
 
 /// Screen positions of the direct Edit Canvas grips: centre/move, four corner/scale grips,
@@ -1756,6 +1867,10 @@ pub(crate) fn paint_marks(app: &SolveApp, painter: &egui::Painter, proj: &Proj) 
             painter.line_segment([br, tr], outline);
             painter.line_segment([tr, tl], outline);
             painter.line_segment([tl, bl], outline);
+            // No grips over the planes and faces to click.
+            if panel.takes_plane {
+                return;
+            }
             for point in [bl, br, tr, tl] {
                 painter.rect_filled(egui::Rect::from_center_size(point, vec2(9.0, 9.0)), 1.0, t.manipulator);
             }
@@ -2903,6 +3018,109 @@ mod tests {
         assert!(!super::owns_pointer(&h.app, &proj, center_screen));
         assert!(!super::drag(&mut h.app, &proj, Some(center_screen), true, true));
         assert!(h.app.tree.canvas_panel.as_ref().unwrap().edit_drag.is_none());
+    }
+
+    /// The card's Plane row takes a plane or a face from the next click, and each move is an undo
+    /// step of its own (#10659).
+    #[test]
+    fn edit_canvas_moves_the_image_to_a_clicked_plane_or_face() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.language = "en".into();
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 30, "corner": [60, 60, 0]})).unwrap();
+        let id = canvas(&mut h);
+        h.step(&json!({"call": "ui.view", "params": {"view": "iso"}})).unwrap();
+        h.step(&json!({"call": "ui.camera", "params": {"target": [40, 40, 10], "distance": 500}})).unwrap();
+        h.app.tree.canvas_panel = Some(crate::browser::CanvasPanel::new(&h.app, id, false));
+        h.frames(4);
+        let normal = |h: &crate::scenario::Harness| {
+            let doc = &h.app.session.doc;
+            let (vals, _) = doc.param_values();
+            doc.canvas_plane(&vals, &doc.canvases[0], &h.app.session.model.state()).unwrap()
+        };
+        let tool = |h: &crate::scenario::Harness| h.app.tool.as_ref().map(|tool| tool.cmd);
+        let undo = h.app.session.undo.len();
+        let named = |h: &crate::scenario::Harness, plane: &str| {
+            let text = super::plane_text(&h.app, &h.app.session.doc.canvases[0]);
+            text.contains(plane) && h.widget(&text).is_some()
+        };
+        assert!(named(&h, "XY"), "the row names the image's plane");
+
+        // The row starts and stops the pick; Escape ends the pick and leaves the card open.
+        h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
+        assert_eq!(tool(&h), Some("canvas.edit"));
+        h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
+        assert_eq!(tool(&h), None);
+        h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert_eq!(tool(&h), None);
+        assert!(h.app.tree.canvas_panel.is_some(), "Escape ended only the pick");
+        assert_eq!(h.app.session.undo.len(), undo);
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert!(h.app.tree.canvas_panel.is_none(), "the next Escape closes the card");
+        h.app.tree.canvas_panel = Some(crate::browser::CanvasPanel::new(&h.app, id, false));
+        h.frames(4);
+
+        // An origin plane. The Origin is hidden once the design has a body, and shows for the pick.
+        assert!(!h.app.origin_visible());
+        h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
+        h.frames(2);
+        assert!(h.app.origin_visible());
+        h.step(&json!({"click": {"plane": "YZ"}})).unwrap();
+        h.frames(2);
+        assert!(normal(&h).normal().x.abs() > 0.99, "{:?}", h.app.status);
+        assert_eq!(tool(&h), None, "one click moves the image and ends the pick");
+        assert!(h.app.tree.canvas_panel.is_some() && named(&h, "YZ"), "the card stays open and names the new plane");
+        assert_eq!(h.app.session.undo.len(), undo + 1);
+
+        // A face of a body, then an edit in the card: two steps.
+        h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
+        h.step(&json!({"click": {"world": [80, 80, 30]}})).unwrap();
+        h.frames(2);
+        let plane = normal(&h);
+        assert!(plane.normal().z.abs() > 0.99 && (plane.origin.z - 30.0).abs() < 1e-6, "{plane:?} {:?}", h.app.status);
+        assert_eq!(h.app.session.undo.len(), undo + 2);
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert!(normal(&h).normal().x.abs() > 0.99, "undo takes back the last move only");
+    }
+
+    /// The pick belongs to the card: it ends with it, and a locked image or one of another
+    /// component says why it stays.
+    #[test]
+    fn edit_canvas_plane_pick_ends_with_its_card_and_says_why_it_is_refused() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.language = "en".into();
+        h.app.home.open = false;
+        let id = canvas(&mut h);
+        let open = |h: &mut crate::scenario::Harness| {
+            h.app.tree.canvas_panel = Some(crate::browser::CanvasPanel::new(&h.app, id, false));
+            h.frames(4);
+            h.step(&json!({"click": {"handle": "dialog:Plane"}})).unwrap();
+        };
+        open(&mut h);
+        assert!(super::picking_plane(&h.app));
+        h.step(&json!({"widget": "Close"})).unwrap();
+        h.frames(2);
+        assert!(h.app.tree.canvas_panel.is_none() && h.app.tool.is_none(), "closing the card ends the pick");
+        open(&mut h);
+        h.app.run("canvas.delete", json!({ "canvas": id })).unwrap();
+        h.frames(2);
+        assert!(h.app.tree.canvas_panel.is_none() && h.app.tool.is_none(), "so does deleting the image");
+        h.app.run("edit.undo", json!({})).unwrap();
+        // Refused.
+        let status = |h: &crate::scenario::Harness| h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+        h.app.run("canvas.edit", json!({ "canvas": id, "locked": true })).unwrap();
+        open(&mut h);
+        assert!(!super::picking_plane(&h.app));
+        assert!(status(&h).contains("locked"), "{}", status(&h));
+        h.app.run("canvas.edit", json!({ "canvas": id, "locked": false })).unwrap();
+        h.app.run("component.create", json!({ "name": "Other" })).unwrap();
+        assert_ne!(h.app.session.active_component, h.app.session.doc.canvases[0].component, "the new component is active");
+        open(&mut h);
+        assert!(!super::picking_plane(&h.app));
+        assert!(status(&h).contains("another component"), "{}", status(&h));
     }
 
     /// Complete a captured selection job deterministically, without waiting for worker timing.

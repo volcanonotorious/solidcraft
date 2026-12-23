@@ -3604,6 +3604,10 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
         app.last_escape = None;
         return;
     }
+    // Esc ends Edit Canvas's pick of a plane, and the next one closes its card.
+    if !popup_owner && crate::browser_canvas::cancel_plane_pick_on_escape(app, ctx) {
+        return;
+    }
     // Undo and Redo take back an open dialog's last handle drag first, also with the keyboard
     // in that dialog's value box (#22838).
     if !popup_owner && !inline_editor && !chat_owner && crate::dialog_drag_undo::keys(app, ctx) {

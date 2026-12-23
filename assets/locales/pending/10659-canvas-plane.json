@@ -1,0 +1,62 @@
+{
+  "ar": {
+    "browser.canvas_change_plane": "تغيير المستوى",
+    "browser.canvas_other_component": "تنتمي اللوحة إلى مكوّن آخر. نشّط ذلك المكوّن أولًا.",
+    "browser.canvas_plane_tip": "انقر هنا، ثم على مستوى أو وجه في العرض لنقل الصورة إليه.",
+    "canvas.move_hint": "انقر على مستوى أو وجه لنقل الصورة المرجعية إليه"
+  },
+  "de": {
+    "browser.canvas_change_plane": "Ebene ändern",
+    "browser.canvas_other_component": "Das Referenzbild gehört zu einer anderen Komponente. Aktivieren Sie zuerst diese Komponente.",
+    "browser.canvas_plane_tip": "Klicken Sie hier und dann auf eine Ebene oder Fläche in der Ansicht, um das Bild dorthin zu verschieben.",
+    "canvas.move_hint": "Klicken Sie auf eine Ebene oder Fläche, um das Referenzbild dorthin zu verschieben."
+  },
+  "en": {
+    "browser.canvas_change_plane": "Change Plane",
+    "browser.canvas_other_component": "The canvas belongs to another component. Activate that component first.",
+    "browser.canvas_plane_tip": "Click this, then a plane or face in the view to move the image there.",
+    "canvas.move_hint": "Click a plane or face to move the canvas there"
+  },
+  "es": {
+    "browser.canvas_change_plane": "Cambiar plano",
+    "browser.canvas_other_component": "El lienzo pertenece a otro componente. Activa primero ese componente.",
+    "browser.canvas_plane_tip": "Haz clic aquí y luego en un plano o cara de la vista para mover allí la imagen.",
+    "canvas.move_hint": "Haz clic en un plano o cara para mover allí el lienzo"
+  },
+  "fr": {
+    "browser.canvas_change_plane": "Changer de plan",
+    "browser.canvas_other_component": "Le canevas appartient à un autre composant. Activez d’abord ce composant.",
+    "browser.canvas_plane_tip": "Cliquez ici, puis sur un plan ou une face dans la vue pour y déplacer l’image.",
+    "canvas.move_hint": "Cliquez sur un plan ou une face pour y déplacer le canevas"
+  },
+  "he": {
+    "browser.canvas_change_plane": "שינוי מישור",
+    "browser.canvas_other_component": "הקנבס שייך לרכיב אחר. יש להפעיל תחילה את הרכיב הזה.",
+    "browser.canvas_plane_tip": "יש ללחוץ כאן, ואז על מישור או פאה בתצוגה כדי להעביר לשם את התמונה.",
+    "canvas.move_hint": "יש ללחוץ על מישור או פאה כדי להעביר לשם את תמונת הייחוס"
+  },
+  "ja": {
+    "browser.canvas_change_plane": "平面を変更",
+    "browser.canvas_other_component": "キャンバスは別のコンポーネントに属しています。先にそのコンポーネントをアクティブにしてください。",
+    "browser.canvas_plane_tip": "ここをクリックしてから、ビュー内の平面または面をクリックすると、画像がそこへ移動します。",
+    "canvas.move_hint": "平面または面をクリックしてキャンバスをそこへ移動"
+  },
+  "ko": {
+    "browser.canvas_change_plane": "평면 변경",
+    "browser.canvas_other_component": "캔버스가 다른 구성 요소에 속해 있습니다. 먼저 그 구성 요소를 활성화하세요.",
+    "browser.canvas_plane_tip": "여기를 클릭한 다음 뷰에서 평면이나 면을 클릭하면 이미지가 그곳으로 이동합니다.",
+    "canvas.move_hint": "캔버스를 옮길 평면이나 면을 클릭하세요"
+  },
+  "vi": {
+    "browser.canvas_change_plane": "Đổi mặt phẳng",
+    "browser.canvas_other_component": "Canvas thuộc về một cụm chi tiết khác. Hãy kích hoạt cụm chi tiết đó trước.",
+    "browser.canvas_plane_tip": "Nhấp vào đây, rồi nhấp vào một mặt phẳng hoặc mặt trong khung nhìn để chuyển ảnh đến đó.",
+    "canvas.move_hint": "Nhấp vào mặt phẳng hoặc mặt để chuyển ảnh tham chiếu đến đó"
+  },
+  "zh": {
+    "browser.canvas_change_plane": "更改平面",
+    "browser.canvas_other_component": "画布属于另一个组件。请先激活该组件。",
+    "browser.canvas_plane_tip": "单击此处，然后单击视图中的平面或面，将图像移到那里。",
+    "canvas.move_hint": "单击平面或面以将画布移到那里"
+  }
+}

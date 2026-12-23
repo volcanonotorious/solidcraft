@@ -976,11 +976,15 @@ mod tests {
     }
 
     fn placement_hint_painted(h: &mut crate::scenario::Harness, hint: &str) -> bool {
-        fn contains(shape: &egui::Shape, hint: &str) -> bool {
+        placement_hint_rect(h, hint).is_some()
+    }
+
+    fn placement_hint_rect(h: &mut crate::scenario::Harness, hint: &str) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, hint: &str) -> Option<egui::Rect> {
             match shape {
-                egui::Shape::Text(text) => text.galley.job.text == hint,
-                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| contains(shape, hint)),
-                _ => false,
+                egui::Shape::Text(text) => (text.galley.job.text == hint).then(|| text.visual_bounding_rect()),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, hint)),
+                _ => None,
             }
         }
         let mut out = h.ctx.run_ui(
@@ -988,7 +992,7 @@ mod tests {
             |ui| h.app.ui(ui),
         );
         out.textures_delta.clear();
-        out.shapes.iter().any(|shape| contains(&shape.shape, hint))
+        out.shapes.iter().find_map(|shape| find(&shape.shape, hint))
     }
 
     fn image_placement(command: &str) -> (crate::scenario::Harness, &'static str) {
@@ -1027,6 +1031,24 @@ mod tests {
             assert!(h.app.tool.is_none());
             assert!(!placement_hint_painted(&mut h, hint));
         }
+    }
+
+    /// Taking a canvas's new plane says what to click, like placing one does (#10659).
+    #[test]
+    fn image_placement_hint_shows_while_a_canvas_takes_a_new_plane() {
+        let (mut h, _) = image_placement("canvas.insert");
+        h.step(&json!({"click":{"world":[4, 3, 0]}})).unwrap();
+        let hint = "Click a plane or face to move the canvas there";
+        h.frames(2);
+        assert!(h.app.tree.canvas_panel.is_some(), "placing it opens its card");
+        assert!(!placement_hint_painted(&mut h, hint));
+        crate::browser_canvas::pick_plane(&mut h.app);
+        h.frames(2);
+        let rect = placement_hint_rect(&mut h, hint).expect("the hint");
+        let windows = h.app.viewport.host_windows.clone().unwrap();
+        assert!(!windows.is_empty() && !windows.iter().any(|w| w.intersects(rect)), "{rect:?} is beside the card, not behind it: {windows:?}");
+        h.step(&json!({"key":"Escape"})).unwrap();
+        assert!(!placement_hint_painted(&mut h, hint));
     }
 
     #[test]

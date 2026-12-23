@@ -401,6 +401,12 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 }
             }
         }
+        "ui.canvasPlane" => {
+            if let Some(c) = p.get("canvas").and_then(ObjectId::from_json) {
+                app.tree.canvas_panel = Some(crate::browser::CanvasPanel::new(app, c, false));
+                crate::browser_canvas::pick_plane(app);
+            }
+        }
         "ui.traceCanvasRegion" => {
             if let Some(c) = p.get("canvas").and_then(ObjectId::from_json) {
                 let panel = crate::browser::CanvasPanel::trace(app, c);

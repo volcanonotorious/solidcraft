@@ -150,16 +150,29 @@ pub struct CanvasDecalParams {
     pub frame: Option<FrameParam>,
 }
 
-/// Change a canvas or decal: its place, size, angle, opacity, mirroring, visibility or name. Keys
-/// left out stay as they are. One undo step.
+/// Change a canvas or decal: its plane, place, size, angle, opacity, mirroring, visibility or name.
+/// Keys left out stay as they are. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields, transform = canvas_required)]
+#[schemars(deny_unknown_fields, transform = edit_required)]
 pub struct CanvasEditParams {
     /// The canvas, by id or name.
     // Optional in the type and required in the schema, as `face` above.
     #[serde(default, deserialize_with = "some", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "CanvasRef")]
     pub canvas: Option<CanvasRef>,
+    /// Move the image to this plane or face, read as `canvas.insert` reads it. Its size, opacity and
+    /// mirroring stay. It goes straight across to a parallel plane, keeps its place on the plane
+    /// (in plane coordinates) on any other, and is centred at the picked point on a face; `at`,
+    /// `center` and `angle` place it otherwise. The canvas must belong to the active component.
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CanvasPlane")]
+    pub plane: Option<CanvasPlane>,
+    /// With `plane`: this far along its normal (mm or a length expression).
+    #[serde(default)]
+    pub offset: Option<LengthExpr>,
+    /// With `plane`: a point [x, y, z] in mm, projected onto it, for the image's centre.
+    #[serde(default)]
+    pub at: Option<Point3>,
     /// The image's new centre on its plane, in mm.
     #[serde(default)]
     pub center: Option<Point2>,
@@ -185,13 +198,13 @@ pub struct CanvasEditParams {
     /// Its new name; blank text keeps the name.
     #[serde(default)]
     pub name: Option<String>,
-    /// Lock it or unlock it. A locked canvas refuses a new centre, width, angle or flip, Calibrate
-    /// and Delete until it is unlocked; its opacity, visibility and name can still change.
+    /// Lock it or unlock it. A locked canvas refuses a new plane, centre, width, angle or flip,
+    /// Calibrate and Delete until it is unlocked; its opacity, visibility and name can still change.
     #[serde(default)]
     pub locked: Option<bool>,
     /// The sketch points the image's corners follow, or `null` to let its own centre, width and
-    /// angle place it again. An anchored canvas refuses a new centre, width or angle, Calibrate
-    /// and Straighten.
+    /// angle place it again. An anchored canvas refuses a new plane, centre, width or angle,
+    /// Calibrate and Straighten.
     #[serde(default)]
     pub anchor: Option<CanvasAnchorParam>,
 }
@@ -642,6 +655,12 @@ fn decal_required(schema: &mut Schema) {
 
 fn canvas_required(schema: &mut Schema) {
     require(schema, "canvas");
+}
+
+fn edit_required(schema: &mut Schema) {
+    canvas_required(schema);
+    let given = |key: &str| json!({"required": [key], "properties": {key: {"not": {"type": "null"}}}});
+    schema.insert("anyOf".into(), json!([{"required": ["plane"]}, {"not": {"anyOf": [given("offset"), given("at")]}}]));
 }
 
 fn straighten_required(schema: &mut Schema) {

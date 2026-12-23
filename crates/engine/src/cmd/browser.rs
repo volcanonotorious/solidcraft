@@ -4375,7 +4375,7 @@ fn redefine_in_place(s: &mut Session, id: u64, p: &Value, cmd: &str) -> Result<R
     // Compare the destination in the author frame that the saved sketch will use.
     solidcraft_doc::capture_sketch_plane_placement(&trial.design_document(), &mut plane, component, &trial.active_component_frame())?;
     let flipped = match p.get("flip") {
-        None | Some(Value::Null) if !super::sketch::face::is_face(p) => keep_facing(&trial, id, evaluated_plane, &plane),
+        None | Some(Value::Null) if !super::sketch::face::is_face(p) => sketch_keep_facing(&trial, id, evaluated_plane, &plane),
         _ => super::sketch::flip_param(&trial, p, &plane, cmd)?,
     };
     if let Some(about_y) = flipped {
@@ -4461,8 +4461,7 @@ fn redefine_in_place(s: &mut Session, id: u64, p: &Value, cmd: &str) -> Result<R
 ///
 /// `evaluated`: where the sketch is now as the model placed it (a face attachment follows its
 /// face, which may have turned since it was picked); without it, its stored plane.
-fn keep_facing(s: &Session, sketch: u64, evaluated: Option<cad_values::Plane>, next: &PlaneRef) -> Option<bool> {
-    use solidcraft_geom::{PlaneGeom, Vec3Geom};
+fn sketch_keep_facing(s: &Session, sketch: u64, evaluated: Option<cad_values::Plane>, next: &PlaneRef) -> Option<bool> {
     let vals = s.doc.evaluation_values();
     let state = s.model.state();
     let now = match evaluated {
@@ -4473,6 +4472,14 @@ fn keep_facing(s: &Session, sketch: u64, evaluated: Option<cad_values::Plane>, n
         }
     };
     let next = s.doc.resolve_plane_in(&vals, next, 0, s.active_component, Some(&state)).ok()?;
+    keep_facing(&now, &next)
+}
+
+/// The half turn of plane `next` that makes it face the way plane `now` does: `Some(about_y)` when
+/// the two face opposite ways, about whichever in-plane axis keeps x and y closest to where they
+/// were on `now`. `None` when `next` needs no turn.
+pub(super) fn keep_facing(now: &cad_values::Plane, next: &cad_values::Plane) -> Option<bool> {
+    use solidcraft_geom::{PlaneGeom, Vec3Geom};
     if now.normal().dot(next.normal()) >= -1e-9 {
         return None;
     }

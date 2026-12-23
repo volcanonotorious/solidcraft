@@ -1,6 +1,8 @@
 //! Canvases (reference images on planes) and decals (images on planar faces).
 
 use cad_geom::det::DetMath;
+use cad_geom::plate_layout::angle_about;
+use cad_geom::vector::angle_between;
 use cad_values::{Plane, Vec2, Vec3};
 use serde_json::{Value, json};
 use solidcraft_doc::PlaneRef;
@@ -48,7 +50,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("canvas")
         .contract(&EDIT_CONTRACT)
         .output(output_schema_for::<CanvasEdited>)
-        .params("canvas: id or name; center?, width?, height?: mm | null (null resets to the image's aspect), angle?: deg, opacity?, flip?, visible?, name?, locked? (a locked canvas refuses center, width, height, angle, flip, Calibrate and Delete); anchor?: {sketch: id, bottom_left, bottom_right: point ids, top_left?: point id} | null (the sketch points the image's corners follow; without top_left the height follows the image; an anchored canvas refuses center, width, height, angle, Calibrate and Straighten)"),
+        .params("canvas: id or name; plane?: as canvas.insert (moves the image to that plane or face, keeping its size, opacity and mirroring; straight across to a parallel plane, else at the same plane coordinates; centred where a face was picked), with offset? and at?: [x,y,z] (its centre, projected onto the plane); center?, width?, height?: mm | null (null resets to the image's aspect), angle?: deg, opacity?, flip?, visible?, name?, locked? (a locked canvas refuses plane, center, width, height, angle, flip, Calibrate and Delete); anchor?: {sketch: id, bottom_left, bottom_right: point ids, top_left?: point id} | null (the sketch points the image's corners follow; without top_left the height follows the image; an anchored canvas refuses plane, center, width, height, angle, Calibrate and Straighten)"),
     CommandSpec::new("canvas.frame_sketch", "Frame Sketch", crate::checked!("canvas.frame_sketch", frame_sketch))
         .begins_edit()
         .icon("canvas")
@@ -103,6 +105,39 @@ fn too_large(size: Option<u64>) -> String {
     )
 }
 
+/// The plane `plane` and `offset` in `p` give a canvas.
+fn canvas_plane_param(s: &Session, p: &Value, cmd: &str) -> Result<PlaneRef> {
+    let plane = super::sketch::plane_ref_numbers(s, p, cmd)?;
+    let base = match &plane {
+        PlaneRef::Offset { base, .. } => base.as_ref(),
+        base => base,
+    };
+    Ok(if matches!(base, PlaneRef::Origin { name } if Plane::named(name) == Some(Plane::XZ)) {
+        // The sketch's XZ frame points down and away from Front view. Save the canvas's
+        // upright frame as it is placed, leaving existing canvases and explicit frames alone.
+        // Flip the whole reference so an offset still moves along the original normal.
+        PlaneRef::Flipped { base: Box::new(plane), about_y: false }
+    } else {
+        plane
+    })
+}
+
+/// Where `p` puts an image, in the active component's frame: `at`, else the picked point of the
+/// face in `plane`. A decal (or a canvas on a picked face) sits where the face was picked;
+/// `plane.face` stays in world coordinates for face capture, whereas `at` is already in the
+/// active component's frame.
+fn picked_point(s: &Session, p: &Value) -> Option<Vec3> {
+    p.get("at").and_then(crate::params::vec3).or_else(|| {
+        let world = p.get("plane").and_then(|v| v.get("face")).and_then(crate::params::vec3)?;
+        let frame = s.active_component_frame();
+        if solidcraft_doc::is_identity(&frame) {
+            Some(world)
+        } else {
+            solidcraft_doc::mat_inverse(&frame).map(|inv| solidcraft_doc::apply_point(&inv, world))
+        }
+    })
+}
+
 fn make(s: &mut Session, p: &Value, cmd: &str, decal: bool) -> Result<Value> {
     let bytes = image_bytes(p, cmd)?;
     place(s, p, cmd, decal, bytes)
@@ -126,34 +161,10 @@ pub(crate) fn place(s: &mut Session, p: &Value, cmd: &str, decal: bool, mut byte
         bytes = super::canvas_svg::rasterize(&bytes, side).map_err(|e| bad(cmd, e))?;
     }
     let file = header(&bytes).ok_or_else(|| bad(cmd, "only PNG, JPEG and SVG images can be inserted"))?;
-    let mut plane = super::sketch::plane_ref_numbers(s, p, cmd)?;
-    let base = match &plane {
-        PlaneRef::Offset { base, .. } => base.as_ref(),
-        base => base,
-    };
-    if !decal && matches!(base, PlaneRef::Origin { name } if Plane::named(name) == Some(Plane::XZ)) {
-        // The sketch's XZ frame points down and away from Front view. Save the canvas's
-        // upright frame at insertion, leaving existing canvases and explicit frames alone.
-        // Flip the whole reference so an offset still moves along the original normal.
-        plane = PlaneRef::Flipped { base: Box::new(plane), about_y: false };
-    }
+    let plane = if decal { super::sketch::plane_ref_numbers(s, p, cmd)? } else { canvas_plane_param(s, p, cmd)? };
     let vals = s.doc.evaluation_values();
     let pl = s.doc.resolve_plane_in(&vals, &plane, 0, s.active_component, Some(&s.model.state()))?;
-    // A decal (or canvas on a picked face) sits where the face was picked; `plane.face` stays in
-    // world coordinates for face capture, whereas `at` is already in the active component's frame.
-    let at = p
-        .get("at")
-        .and_then(crate::params::vec3)
-        .or_else(|| {
-            let world = p.get("plane").and_then(|v| v.get("face")).and_then(crate::params::vec3)?;
-            let frame = s.active_component_frame();
-            if solidcraft_doc::is_identity(&frame) {
-                Some(world)
-            } else {
-                solidcraft_doc::mat_inverse(&frame).map(|inv| solidcraft_doc::apply_point(&inv, world))
-            }
-        })
-        .map(|q| pl.to_local(q));
+    let at = picked_point(s, p).map(|q| pl.to_local(q));
     let center = p.get("center").and_then(vec2).or(at).unwrap_or(Vec2::ZERO);
     let width = num(p, "width").unwrap_or(100.0);
     if !(width > 1e-6 && width < 1e7) {
@@ -285,6 +296,57 @@ fn anchor_param(p: &Value, cmd: &str) -> Result<Option<Option<CanvasAnchor>>> {
     Ok(Some(Some(CanvasAnchor { sketch, bottom_left: id("bottom_left")?, bottom_right: id("bottom_right")?, top_left })))
 }
 
+/// Why a canvas of another component than the active one takes no plane or frame: both are given
+/// in the active component.
+pub(crate) fn other_component_reason(c: &Canvas) -> String {
+    format!("{} belongs to another component: activate that component first", c.name)
+}
+
+/// Where `canvas.edit`'s `plane` puts a canvas: the plane, and the image's centre and angle on it.
+struct Moved {
+    plane: PlaneRef,
+    center: Vec2,
+    angle: f64,
+}
+
+/// `plane` (with `offset` and `at`) as `canvas.edit` takes it: `None` when left out. The image is
+/// centred at `at` or where a face was picked. Else it goes straight across to a parallel plane,
+/// and keeps its centre's plane coordinates on any other. It keeps facing the way it did on a
+/// named plane that faces the other way, as a redefined sketch does; a face faces outward, and
+/// explicit axes are taken as given.
+fn moved(s: &Session, i: usize, p: &Value, cmd: &str) -> Result<Option<Moved>> {
+    let Some(given) = p.get("plane") else {
+        return match ["offset", "at"].into_iter().find(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+            Some(key) => Err(bad(cmd, format!("`{key}` goes with `plane`"))),
+            None => Ok(None),
+        };
+    };
+    let c = s.doc.canvases.get(i).ok_or_else(|| bad(cmd, "canvas"))?;
+    if c.component != s.active_component {
+        return Err(bad(cmd, other_component_reason(c)));
+    }
+    let mut plane = canvas_plane_param(s, p, cmd)?;
+    let (vals, state) = (s.doc.evaluation_values(), s.model.state());
+    let resolve = |plane: &PlaneRef| s.doc.resolve_plane_in(&vals, plane, 0, s.active_component, Some(&state));
+    let mut next = resolve(&plane)?;
+    // Where it is now. A canvas whose face or plane is gone has no place to keep.
+    let now = s.doc.canvas_plane_local(&vals, c, &state).ok();
+    if !given.is_object()
+        && let Some(about_y) = now.as_ref().and_then(|now| super::browser::keep_facing(now, &next))
+    {
+        plane = PlaneRef::Flipped { base: Box::new(plane), about_y };
+        next = resolve(&plane)?;
+    }
+    let parallel = now.filter(|now| angle_between(now.normal().into(), next.normal().into(), 1e-24).is_some_and(|a| a < 1e-9));
+    let center = match (picked_point(s, p), &parallel) {
+        (Some(at), _) => next.to_local(at),
+        (None, Some(now)) => next.to_local(now.to_world(c.center)),
+        (None, None) => c.center,
+    };
+    let angle = parallel.map_or(c.angle, |now| wrap_angle(c.angle + angle_about(Vec2::ZERO, next.dir_to_local(now.x))));
+    Ok(Some(Moved { plane, center, angle }))
+}
+
 fn edit_canvas(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "canvas.edit";
     let i = find(s, p, cmd)?;
@@ -305,15 +367,16 @@ fn edit_canvas(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let anchor = anchor_param(p, cmd)?;
     // Unlocking in the same call lets the other changes through.
-    let moves = ["center", "width", "angle", "flip"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) || height.is_some();
+    let on_plane = ["plane", "offset", "at"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+    let moves = on_plane || ["center", "width", "angle", "flip"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) || height.is_some();
     if (moves || anchor.is_some()) && bool_(p, "locked") != Some(false) {
         refuse_locked(s, i, cmd)?;
     }
     // Clearing the anchor in the same call lets its own placement through.
-    let places = ["center", "width", "angle"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) || height.is_some();
+    let places = on_plane || ["center", "width", "angle"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) || height.is_some();
     if places && anchor != Some(None) {
         if anchor.is_some() {
-            return Err(bad(cmd, "give either `anchor` or `center`, `width` and `angle`: the anchor's sketch places the image"));
+            return Err(bad(cmd, "give either `anchor` or `plane`, `center`, `width` and `angle`: the anchor's sketch places the image"));
         }
         refuse_anchored(s, i, cmd)?;
     }
@@ -322,12 +385,16 @@ fn edit_canvas(s: &mut Session, p: &Value) -> Result<Value> {
         let state = s.model.state();
         s.doc.canvas_anchor_corners(c, a, &state).map_err(|e| bad(cmd, e.to_string()))?;
     }
+    let moved = moved(s, i, p, cmd)?;
     let c = s.doc_mut().canvases.get_mut(i).ok_or_else(|| bad(cmd, "canvas"))?;
     if let Some(l) = bool_(p, "locked") {
         c.locked = l;
     }
     if let Some(a) = anchor {
         c.anchor = a;
+    }
+    if let Some(Moved { plane, center, angle }) = moved {
+        (c.plane, c.center, c.angle) = (plane, center, angle);
     }
     if let Some(v) = p.get("center").and_then(vec2) {
         c.center = v;
@@ -468,7 +535,7 @@ fn frame_canvas(s: &mut Session, i: usize, name: Option<&str>, cmd: &str) -> Res
     }
     // The sketch is in the active component, as the canvas's plane is.
     if c.component != s.active_component {
-        return Err(bad(cmd, format!("{} belongs to another component: activate that component first", c.name)));
+        return Err(bad(cmd, other_component_reason(&c)));
     }
     let finish = super::find_command("sketch.finish").ok_or_else(|| bad(cmd, "sketch.finish"))?.run;
     let rectangle = super::find_command("sketch.rectangle.three_point").ok_or_else(|| bad(cmd, "sketch.rectangle.three_point"))?.run;
@@ -711,7 +778,7 @@ mod tests {
     use cad_values::Vec3;
     use serde_json::json;
     use solidcraft_doc::ids::ObjectId;
-    use solidcraft_geom::PlaneGeom as _;
+    use solidcraft_geom::{PlaneGeom as _, Vec3Geom as _};
 
     use crate::Session;
     use crate::tests::image_file;
@@ -807,6 +874,128 @@ mod tests {
             let [bl, _, _, tl] = canvas.world_corners(&plane);
             assert_eq!(tl - bl, -Vec3::Z * 20.0, "saved, explicit and construction frames are not reoriented");
         }
+    }
+
+    /// The world corners of canvas `name`: bottom-left, bottom-right, top-right, top-left.
+    fn corners_of(s: &Session, name: &str) -> [Vec3; 4] {
+        let (vals, _) = s.doc.param_values();
+        let canvas = s.doc.canvases.iter().find(|c| c.name == name).unwrap();
+        s.doc.canvas_corners(&vals, canvas, &s.model.state()).unwrap()
+    }
+
+    fn assert_corners(s: &Session, name: &str, expected: [[f64; 3]; 4], what: &str) {
+        let corners = corners_of(s, name);
+        for (corner, [x, y, z]) in corners.iter().zip(expected) {
+            assert!((*corner - Vec3::new(x, y, z)).len() < 1e-9, "{what}: expected {expected:?}, got {corners:?}");
+        }
+    }
+
+    /// #10659: an image goes to another plane with its size, angle, opacity and mirroring, in one
+    /// undo step, and reads upright from the plane's own view. It is saved there.
+    #[test]
+    fn a_canvas_moves_to_another_plane_as_it_is() {
+        let mut s = Session::default();
+        // 40 x 20, centred at (30, 10): x from 10 to 50 and y from 0 to 20 on its plane.
+        s.execute("canvas.insert", &json!({"path": png(40, 20), "width": 40, "center": [30, 10], "opacity": 0.7, "name": "Pic"})).unwrap();
+        let before = s.doc.canvases[0].clone();
+        let steps = s.undo.len();
+        let front = [[10.0, 0.0, 0.0], [50.0, 0.0, 0.0], [50.0, 0.0, 20.0], [10.0, 0.0, 20.0]];
+        let side = [[0.0, 10.0, 0.0], [0.0, 50.0, 0.0], [0.0, 50.0, 20.0], [0.0, 10.0, 20.0]];
+        let top = [[10.0, 0.0, 0.0], [50.0, 0.0, 0.0], [50.0, 20.0, 0.0], [10.0, 20.0, 0.0]];
+        for (plane, expected) in [("XZ", front), ("YZ", side), ("XY", top), ("XZ", front)] {
+            s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": plane})).unwrap();
+            assert_corners(&s, "Pic", expected, plane);
+        }
+        assert_eq!(s.undo.len(), steps + 4, "each move is one undo step");
+        let after = &s.doc.canvases[0];
+        assert_eq!(solidcraft_doc::canvas::Canvas { plane: before.plane.clone(), ..after.clone() }, before, "only the plane changed");
+        let reopened = solidcraft_io::read_design(&solidcraft_io::write_design_container(&s.doc).unwrap()).unwrap();
+        assert_corners(&Session::new(reopened), "Pic", front, "reopened");
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_corners(&s, "Pic", top, "undone");
+        // Placed on the new plane in the same call.
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XZ", "center": [0, 0], "angle": 90})).unwrap();
+        assert_corners(&s, "Pic", [[10.0, 0.0, -20.0], [10.0, 0.0, 20.0], [-10.0, 0.0, 20.0], [-10.0, 0.0, -20.0]], "centre and angle");
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XZ", "angle": 0, "at": [30, 99, 10]})).unwrap();
+        assert_corners(&s, "Pic", front, "at is projected onto the plane");
+    }
+
+    /// #10659: moved to a parallel plane, an image goes straight across, so it stays lined up with
+    /// what it was lined up with: whatever that plane's origin and axes are, and whichever way it
+    /// faces.
+    #[test]
+    fn a_canvas_goes_straight_across_to_a_parallel_plane() {
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"path": png(40, 20), "width": 40, "center": [30, 10], "name": "Pic"})).unwrap();
+        let at = |z: f64| [[10.0, 0.0, z], [50.0, 0.0, z], [50.0, 20.0, z], [10.0, 20.0, z]];
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XY", "offset": 7})).unwrap();
+        assert_corners(&s, "Pic", at(7.0), "an offset");
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": {"origin": [5, 6, 3], "x_dir": [0, 1, 0], "y_dir": [-1, 0, 0]}})).unwrap();
+        assert_corners(&s, "Pic", at(3.0), "axes turned a quarter, origin elsewhere");
+        // A picked face centres it at the pick, turned as it was.
+        s.execute("solid.box", &json!({"length": 60, "width": 40, "height": 12})).unwrap();
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": {"face": [30, 10, 12]}})).unwrap();
+        assert_corners(&s, "Pic", at(12.0), "a face");
+
+        // From Front onto a construction plane whose own frame faces back and down.
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XZ", "at": [30, 0, 10]})).unwrap();
+        s.execute("construct.plane.offset", &json!({"base": "XZ", "offset": 25, "name": "Back"})).unwrap();
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "Back"})).unwrap();
+        assert_corners(&s, "Pic", [[10.0, 25.0, 0.0], [50.0, 25.0, 0.0], [50.0, 25.0, 20.0], [10.0, 25.0, 20.0]], "still upright from the front");
+    }
+
+    /// #10659: an image put on a face follows that face as the design changes, and one whose face
+    /// is gone is put right by giving it another plane.
+    #[test]
+    fn a_canvas_moved_to_a_face_follows_it_and_a_lost_one_is_put_right() {
+        let mut s = Session::default();
+        for (command, params) in [
+            ("parameters.add", json!({"name": "height", "expression": "10 mm"})),
+            ("sketch.create", json!({"plane": "XY"})),
+            ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"distance": "height", "name": "Block"})),
+            ("canvas.insert", json!({"path": png(40, 20), "plane": "XZ", "name": "Pic", "width": 20})),
+            ("canvas.edit", json!({"canvas": "Pic", "plane": {"face": [20, 15, 10]}})),
+            ("parameters.change", json!({"name": "height", "expression": "14 mm"})),
+        ] {
+            s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"));
+        }
+        assert_corners(&s, "Pic", [[10.0, 10.0, 14.0], [30.0, 10.0, 14.0], [30.0, 20.0, 14.0], [10.0, 20.0, 14.0]], "on the raised face");
+        s.execute("timeline.suppress", &json!({"feature": "Block", "suppressed": true})).unwrap();
+        let (vals, _) = s.doc.param_values();
+        assert!(s.doc.canvas_plane(&vals, &s.doc.canvases[0], &s.model.state()).is_err(), "its face is gone");
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XY", "center": [0, 0]})).unwrap();
+        assert_corners(&s, "Pic", [[-10.0, -5.0, 0.0], [10.0, -5.0, 0.0], [10.0, 5.0, 0.0], [-10.0, 5.0, 0.0]], "on XY");
+    }
+
+    /// #10659: a plane that can't be used is refused with the image left where it is, and so is a
+    /// plane for an image a sketch places, until it is set free in the same call.
+    #[test]
+    fn a_refused_plane_leaves_the_canvas_where_it_is() {
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"path": png(40, 20), "width": 40, "name": "Pic"})).unwrap();
+        let (before, steps) = (s.doc.canvases[0].clone(), s.undo.len());
+        for (p, why) in [
+            (json!({"canvas": "Pic", "plane": "nope"}), "nope"),
+            (json!({"canvas": "Pic", "plane": null}), "plane"),
+            (json!({"canvas": "Pic", "plane": {"face": [1, 2, 3]}}), "face"),
+            (json!({"canvas": "Pic", "plane": {"x_dir": [1, 0, 0], "y_dir": [2, 0, 0]}}), "plane"),
+            (json!({"canvas": "Pic", "plane": "XZ", "offset": "1 / 0"}), ""),
+            (json!({"canvas": "Pic", "offset": 5}), "`offset` goes with `plane`"),
+            (json!({"canvas": "Pic", "at": [1, 2, 3]}), "`at` goes with `plane`"),
+        ] {
+            let e = s.execute("canvas.edit", &p).map(|_| ()).unwrap_err().to_string();
+            assert!(e.contains(why), "{p}: {e}");
+            assert_eq!(s.doc.canvases[0], before, "{p}");
+        }
+        assert_eq!(s.undo.len(), steps);
+
+        s.execute("canvas.frame_sketch", &json!({"canvas": "Pic"})).unwrap();
+        let e = s.execute("canvas.edit", &json!({"canvas": "Pic", "plane": "XZ"})).unwrap_err().to_string();
+        assert!(e.contains("follows points of a sketch"), "{e}");
+        s.execute("canvas.edit", &json!({"canvas": "Pic", "anchor": null, "plane": "XZ"})).unwrap();
+        assert_corners(&s, "Pic", [[-20.0, 0.0, -10.0], [20.0, 0.0, -10.0], [20.0, 0.0, 10.0], [-20.0, 0.0, 10.0]], "set free and moved");
     }
 
     /// #17922: an image file over the cap says its size, the limit and what to do, for a decal and
@@ -1195,6 +1384,7 @@ mod tests {
         let locked = s.doc.canvases[0].clone();
         assert!(locked.locked);
         for p in [
+            json!({"canvas": id, "plane": "XZ"}),
             json!({"canvas": id, "center": [5, 5]}),
             json!({"canvas": id, "width": 80}),
             json!({"canvas": id, "angle": 30}),

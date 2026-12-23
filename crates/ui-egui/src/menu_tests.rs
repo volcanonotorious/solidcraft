@@ -1760,6 +1760,11 @@ fn canvas_menu_hides_renames_calibrates_and_deletes() {
     act(&mut app, &t, "Straighten");
     let p = app.tree.canvas_panel.clone().unwrap();
     assert!(p.straighten && !p.calibrate && p.picks_points() && p.target_angle() == 0.0, "{p:?}");
+    // Change Plane opens the Edit Canvas card already waiting for the plane (#10659).
+    act(&mut app, &t, "Change Plane");
+    let p = app.tree.canvas_panel.clone().unwrap();
+    assert!(p.canvas == id && !p.straighten && !p.calibrate && !p.trace, "{p:?}");
+    assert_eq!(app.tool.take().map(|tool| tool.cmd), Some("canvas.edit"));
     act(&mut app, &t, "Delete");
     assert!(app.session.doc.canvases.is_empty());
     app.run("edit.undo", json!({})).unwrap();
@@ -1768,7 +1773,7 @@ fn canvas_menu_hides_renames_calibrates_and_deletes() {
     act(&mut app, &t, "Lock");
     assert!(app.session.doc.canvases[0].locked);
     let items = context_menu::items(&app, &t);
-    for label in ["Edit Canvas", "Calibrate", "Straighten", "Delete"] {
+    for label in ["Edit Canvas", "Change Plane", "Calibrate", "Straighten", "Delete"] {
         let item = find(&items, label);
         assert!(!item.enabled && item.tip.as_deref() == Some(solidcraft_ui_text::tr_by_id("browser.canvas_locked")), "{label}: {item:?}");
     }
