@@ -1,0 +1,53 @@
+{
+  "area": "booleans",
+  "bodies": {
+    "b1": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [
+        "b1",
+        "b2"
+      ],
+      "op": "boolean",
+      "outputs": [
+        "b3"
+      ],
+      "params": {
+        "op": "union"
+      }
+    }
+  ],
+  "case": "37154-join-a-web-trimmed-at-a-curved-sheet",
+  "expected": {
+    "body_count": 1,
+    "method": "V = pad + web - overlap = 40427.453383 + 12073.503753 - 3.053779, each worked out from the recorded surfaces outside the kernel. Pad: 100 times its section, the strip 4 deep inside the arch's curve, 4 L - 8 theta (L the curve's length by quadrature, theta its turn between the ends). Web: 40 less the foot's height over the foot's 4 by 100.5 rectangle. Overlap: the arch's height less the foot's where positive, over that rectangle up to the pad's ends x = +-50 (12-point Gauss between the crossings found by bisection, 24 and 48 spans along the web: 3.0537787 and 3.0537786). The pad's recorded inner face follows the parallel to 9.9e-6, which is why the tolerance is 1e-7 (0.005 mm3) and no less",
+    "source": "analytic",
+    "tolerance": {
+      "rel": 1e-07
+    },
+    "volume_mm3": 52497.90336
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "records": "37154-join-a-web-trimmed-at-a-curved-sheet.bodies.json.gz",
+  "result": [
+    {
+      "body": "Pad",
+      "made": "b3"
+    }
+  ],
+  "sources": [
+    "issue 37154"
+  ],
+  "ungraded": [],
+  "what": "a flat web, trimmed at an arched sheet and thickened to both sides, joined to the thickened sheet: one valid solid, not a refusal. The web's foot and the sheet miss each other by 3.7e-6 where they are parallel, so they meet in two curves that pass 0.06 apart there; one was traced straight on from one curve onto the other, and the merge then put a face in a wrong sector",
+  "why_not": []
+}

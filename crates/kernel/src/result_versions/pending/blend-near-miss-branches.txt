@@ -1,0 +1,1 @@
+blend: two curves that pass each other close by, where the surfaces are nearly parallel, are each traced to their own end
