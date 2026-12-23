@@ -1,7 +1,7 @@
 //! Undo/redo, the timeline, deletion and selection.
 
 use solidcraft_geom::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -10,7 +10,7 @@ use solidcraft_doc::bom;
 use solidcraft_doc::drawing::{self, Drawing};
 use solidcraft_doc::ids::ObjectId;
 use solidcraft_doc::{Document, Feature, FeatureKind, Operation};
-use solidcraft_kernel::api::topology::TopoLoop;
+use solidcraft_kernel::api::topology::{BodyTopology, TopoLoop};
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, name_or_id_values, num, str_};
@@ -26,9 +26,9 @@ use crate::schema::edit::{
 };
 use crate::schema::edit::{DimensionsOnClick, DimensionsOnClickParams};
 use crate::schema::select::{
-    EdgeLoopParams, EdgeLoopResult, ParallelEdgesParams, PartialPick, SameLookParams, SelectAllParams, SelectClearParams, SelectClearResult,
-    SelectFilterParams, SelectFilterResult, SelectInvertParams, SelectItem, SelectMode, SelectSetParams, SelectSetResult, SharpEdgesParams,
-    read_item,
+    EdgeLoopParams, EdgeLoopResult, LinkedParams, ParallelEdgesParams, PartialPick, SameLookParams, SelectAllParams, SelectClearParams,
+    SelectClearResult, SelectFilterParams, SelectFilterResult, SelectInvertParams, SelectItem, SelectMode, SelectSetParams, SelectSetResult,
+    SharpEdgesParams, read_item,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, PickMode, Result, Sel, Session, Snapshot};
@@ -376,6 +376,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&PARALLEL_EDGES_CONTRACT)
         .output(output_schema_for::<SelectSetResult>)
         .params("body?: solid body name, edge?: edge index; both default to the selected edge → selects the body's straight edges parallel to that straight edge (exact lines)"),
+    CommandSpec::new("select.linked", "Select Linked Faces", crate::checked!("select.linked", select_linked))
+        .icon("select")
+        .noundo()
+        .doc_only()
+        .contract(&LINKED_CONTRACT)
+        .output(output_schema_for::<SelectSetResult>)
+        .params("body?: world body name with faces?: [face indices] and/or edges?: [edge indices] of it (default: every selected face and edge), angle_deg?: 1…179 (default: no limit), add?: bool → selects every face reached from those faces, or from the faces at those edges, by crossing shared edges (exact topology), so one connected piece of a body in several pieces; with angle_deg, only across edges where the faces' normals turn by no more than it (1: tangent faces)"),
 ];
 
 const SELECT_SET_CONTRACT: TypedContract<SelectSetParams> = TypedContract::new();
@@ -388,6 +395,7 @@ const SAME_LOOK_CONTRACT: TypedContract<SameLookParams> = TypedContract::new();
 const SHARP_EDGES_CONTRACT: TypedContract<SharpEdgesParams> = TypedContract::new();
 const EDGE_LOOP_CONTRACT: TypedContract<EdgeLoopParams> = TypedContract::new();
 const PARALLEL_EDGES_CONTRACT: TypedContract<ParallelEdgesParams> = TypedContract::new();
+const LINKED_CONTRACT: TypedContract<LinkedParams> = TypedContract::new();
 const COMPUTE_ALL_CONTRACT: TypedContract<TimelineComputeAllParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<TimelineDeleteParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<TimelineRenameParams> = TypedContract::new();
@@ -3845,6 +3853,105 @@ fn select_parallel_edges(s: &mut Session, p: &Value) -> Result<Value> {
     select_set(s, &json!({"items": items}))
 }
 
+/// `select.linked`: every face connected to the picked faces and edges through shared edges, from
+/// the bodies' exact topology (#18099). See [`LinkedParams`] for what the angle limit does.
+fn select_linked(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "select.linked";
+    let request: LinkedParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    if request.angle_deg.is_some_and(|angle| !(TANGENT_DEG..=179.0).contains(&angle)) {
+        return Err(bad(CMD, "`angle_deg` must be 1…179 degrees"));
+    }
+    // Per body, the faces and the edges to start from.
+    let mut picks: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    match (request.body, request.faces, request.edges) {
+        (Some(body), faces, edges) => {
+            picks.insert(body, (faces.unwrap_or_default(), edges.unwrap_or_default()));
+        }
+        (None, None, None) => {
+            for sel in &s.selection {
+                match sel {
+                    Sel::Face { body, index, .. } => picks.entry(body.clone()).or_default().0.push(*index),
+                    Sel::Edge { body, index, .. } => picks.entry(body.clone()).or_default().1.push(*index),
+                    _ => {}
+                }
+            }
+        }
+        _ => return Err(bad(CMD, "give body with faces or edges")),
+    }
+    if picks.values().all(|(faces, edges)| faces.is_empty() && edges.is_empty()) {
+        return Err(bad(CMD, "select a face or an edge, or give body with faces or edges"));
+    }
+    let state = s.world_state()?;
+    let mut linked: Vec<(String, usize)> = Vec::new();
+    for (name, (faces, edges)) in picks {
+        let body = state.body(&name).ok_or_else(|| bad(CMD, format!("no body `{name}`")))?;
+        let topology = body.body.topology();
+        if topology.face_count() == 0 {
+            return Err(bad(CMD, format!("`{name}` is a mesh body: linked faces are found on solid and surface bodies")));
+        }
+        if let Some(face) = faces.iter().find(|f| **f >= topology.face_count()) {
+            return Err(bad(CMD, format!("no face {face} of `{name}`")));
+        }
+        if let Some(edge) = edges.iter().find(|e| **e >= topology.edge_count()) {
+            return Err(bad(CMD, format!("no edge {edge} of `{name}`")));
+        }
+        let starts: Vec<usize> = faces.into_iter().chain(edges.into_iter().flat_map(|e| topology.edge_faces(e))).collect();
+        let (mut reached, crossed) = linked_faces(topology, &starts, |_| true);
+        if let Some(angle) = request.angle_deg {
+            // Only edges between two faces have an angle; any other edge stops the walk.
+            let seams: Vec<usize> = crossed.into_iter().filter(|e| topology.edge_faces(*e).len() == 2).collect();
+            let within = edges_within_angle(&body.body, &seams, angle)?;
+            reached = linked_faces(topology, &starts, |e| within.contains(&e)).0;
+        }
+        linked.extend(reached.into_iter().map(|f| (name.clone(), f)));
+    }
+    drop(state);
+    // With `add`, a face already selected stays as it was picked.
+    let add = request.add.unwrap_or(false);
+    let picked = |name: &str, face: usize| s.selection.iter().any(|x| matches!(x, Sel::Face { body, index, .. } if body == name && *index == face));
+    let items: Vec<Value> = linked
+        .iter()
+        .filter(|(name, face)| !(add && picked(name, *face)))
+        .map(|(name, face)| json!({"type": "face", "body": name, "index": face}))
+        .collect();
+    select_set(s, &json!({"items": items, "add": add}))
+}
+
+/// The faces reached from `starts` by crossing the shared edges `crosses` lets through, and every
+/// edge of those faces.
+fn linked_faces(topology: BodyTopology<'_>, starts: &[usize], crosses: impl Fn(usize) -> bool) -> (BTreeSet<usize>, BTreeSet<usize>) {
+    let mut faces: BTreeSet<usize> = starts.iter().copied().collect();
+    let mut edges: BTreeSet<usize> = BTreeSet::new();
+    let mut open: Vec<usize> = faces.iter().copied().collect();
+    while let Some(face) = open.pop() {
+        for (edge, _) in topology.face_edge_loops(face).unwrap_or_default().into_iter().flatten() {
+            let edge = edge as usize;
+            if edges.insert(edge) && crosses(edge) {
+                open.extend(topology.edge_faces(edge).into_iter().filter(|f| faces.insert(*f)));
+            }
+        }
+    }
+    (faces, edges)
+}
+
+/// Which of `seams` (edges between two faces) have normals that turn by no more than `angle`
+/// degrees all along them, measured on the faces' exact surfaces as Select Sharp Edges does. An
+/// edge that can't be measured is not among them.
+fn edges_within_angle(body: &crate::kernel::Body, seams: &[usize], angle: f64) -> Result<BTreeSet<usize>> {
+    // No edges given would mean every edge of the body.
+    if seams.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let tolerances = crate::kernel::ContinuityTolerances { angle_deg: TANGENT_DEG, ..Default::default() };
+    let report = crate::kernel::seam_diagnostics(body, seams, crate::kernel::DEFAULT_SAMPLES, tolerances)?;
+    if report.skipped > 0 {
+        return Err(bad("select.linked", "too many edges to measure: leave out `angle_deg`"));
+    }
+    // A right angle measures 90 only to rounding: 90 still crosses it.
+    let limit = angle + 1e-6;
+    Ok(report.seams.iter().filter(|seam| seam.normal_angle_deg.value <= limit).map(|seam| seam.edge).collect())
+}
+
 /// Invert Selection (#18107): each kind of item, faces, edges and bodies, is swapped for the items
 /// of that kind that are not selected. Faces and edges stay inside the bodies they belong to; a
 /// body selected together with faces or edges of it is the body they invert in, not a body to
@@ -3928,7 +4035,6 @@ fn select_clear(s: &mut Session, _p: &Value) -> Result<Value> {
 /// `select.boundary`: the edges round a set of faces, or a body's free edges, from the body's
 /// exact topology (#18098). See [`crate::schema::select::BoundaryParams`].
 fn select_boundary(s: &mut Session, p: &Value) -> Result<Value> {
-    use std::collections::BTreeSet;
     const CMD: &str = "select.boundary";
     let request: crate::schema::select::BoundaryParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     // The body and its face set (None: every face of the body).

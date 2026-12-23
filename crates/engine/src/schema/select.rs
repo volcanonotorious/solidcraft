@@ -1,6 +1,6 @@
 //! Contracts and result types for the selection commands in `cmd/edit.rs`: `select.set`,
-//! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`, `select.sharp_edges` and
-//! `select.parallel_edges`.
+//! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`, `select.sharp_edges`,
+//! `select.parallel_edges` and `select.linked`.
 //!
 //! `select.set` reads `items` and `add` from the raw JSON. Each item reads as the handler reads
 //! it ([`read_item`] is the handler's own first step, so a call the handler takes is a call the
@@ -170,6 +170,33 @@ pub struct ParallelEdgesParams {
     /// The index of a straight edge of that body. Default: the selected edge.
     #[serde(default)]
     pub edge: Option<usize>,
+}
+
+/// Select every face connected to the picked faces and edges: from each one the selection spreads
+/// across the edges two faces share, read from the body's exact topology, not from its mesh. On a
+/// body in several separate pieces that is the one piece picked, and an inner void is a piece of
+/// its own. Faces that only meet at a vertex are not connected. `body` names the body `faces` and
+/// `edges` are on; without the three, every selected face and edge starts, on any number of
+/// bodies. An edge starts from the faces on both its sides. With `angle_deg` the selection stops
+/// at the edges where the faces' normals turn by more than that (0 for faces that continue each
+/// other, 90 at a box's corner), measured on the exact surfaces, as `select.sharp_edges` does: 1
+/// keeps to tangent faces. A mesh body is refused. What it selects is `select.set`'s own reply.
+/// Not an undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct LinkedParams {
+    /// The name of a body in the design. Given with `faces`, `edges` or both; default: the bodies of the selected faces and edges.
+    pub body: Option<String>,
+    /// Indices of the faces of `body` to start from.
+    pub faces: Option<Vec<usize>>,
+    /// Indices of the edges of `body` to start from: the faces on both sides of each.
+    pub edges: Option<Vec<usize>>,
+    /// The largest angle to cross, in degrees, 1 to 179. Default: no limit, every connected face.
+    #[schemars(range(min = 1.0, max = 179.0))]
+    pub angle_deg: Option<f64>,
+    /// Add to the current selection instead of replacing it. Default: false.
+    pub add: Option<bool>,
 }
 
 /// Select the sharp edges of solid bodies: every edge between two faces whose outward normals

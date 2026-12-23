@@ -1,7 +1,7 @@
 //! Context-menu actions for the selection, model geometry, sketches, notes and drawings.
 
 use crate::SolveApp;
-use crate::context_menu::{COPY_TO_SHEET, MOVE_TO_SHEET, TITLE_LOGO, TITLE_LOGO_REMOVE, id_of, restore_picked, strs, title_logo, to_sheet};
+use crate::context_menu::{COPY_TO_SHEET, MOVE_TO_SHEET, TITLE_LOGO, TITLE_LOGO_REMOVE, act, cmd, id_of, restore_picked, strs, title_logo, to_sheet};
 use crate::ui_kit::Item;
 use egui::Pos2;
 use serde_json::{Value, json};
@@ -163,6 +163,25 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, _bodies: &[String]
 /// Delete what is selected: sketch entities, features, and bodies (a Remove feature).
 pub fn delete(app: &mut SolveApp) {
     crate::delete::delete_selection(app);
+}
+
+/// On selected faces and edges: every face connected to them, and beside it the same up to an
+/// angle, so the selection stops at sharper edges. Off on a mesh body, which has no shared edges.
+pub(crate) fn linked_items(app: &SolveApp) -> [Item; 2] {
+    let world = crate::open_meshing::session_world(&app.session);
+    let on_mesh = app.session.selection.iter().any(|s| match s {
+        Sel::Face { body, .. } | Sel::Edge { body, .. } => world.body(body).is_some_and(|b| b.body.is_mesh()),
+        _ => false,
+    });
+    let mut all = cmd(app, "select.linked", "Select Linked Faces");
+    all.enabled &= !on_mesh;
+    let mut limited = act("ui.selectLinkedUpTo", "Select Linked Faces up to Angle", "select").on(all.enabled);
+    // Tangent is the smallest angle the command takes.
+    limited.children = [("Tangent", 1), ("15°", 15), ("30°", 30), ("45°", 45), ("60°", 60)]
+        .into_iter()
+        .map(|(label, angle)| act("select.linked", label, "select").with(json!({ "angle_deg": angle })).on(all.enabled))
+        .collect();
+    [all, limited]
 }
 
 /// Add the edges that continue the selected edges smoothly to the selection.

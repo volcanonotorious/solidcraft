@@ -4394,6 +4394,103 @@ fn select_edge_loop_takes_the_rim_of_a_pocket_from_one_edge() {
     }
 }
 
+/// #18099: from one face the selection takes the connected faces only, by the exact topology. A
+/// 20 mm box with a closed 10 mm hollow in it is one body of 12 faces in two pieces, the outside
+/// and the hollow, 6 each; an edge starts from its faces, and picks on several bodies each take
+/// their own piece. Nothing here is an undo step, and a refused call leaves the selection as it was.
+#[test]
+fn select_linked_takes_the_connected_piece_of_a_body() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name":"Hollow", "length":20, "width":20, "height":20}));
+    run(&mut s, "solid.box", json!({"corner":[5,5,5], "length":10, "width":10, "height":10, "operation":"cut"}));
+    run(&mut s, "solid.box", json!({"body_name":"Block", "corner":[40,0,0], "length":10, "width":10, "height":10}));
+    let on = |s: &Session, name: &str| {
+        s.selection
+            .iter()
+            .filter_map(|x| if let Sel::Face { body, point, .. } = x { (body == name).then_some(*point) } else { None })
+            .collect::<Vec<_>>()
+    };
+    let outside = |p: &Vec3| [p.x, p.y, p.z].iter().any(|c| c.abs() < 1e-6 || (c - 20.0).abs() < 1e-6);
+    let history = (s.undo.len(), s.redo.len());
+    run(&mut s, "select.clear", json!({}));
+    assert!(s.execute("select.linked", &json!({})).is_err(), "nothing selected");
+
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Hollow","point":[10,10,20]}]}));
+    assert_eq!(run(&mut s, "select.linked", json!({}))["selected"], 6);
+    assert!(on(&s, "Hollow").len() == 6 && on(&s, "Hollow").iter().all(outside), "the outside only: {:?}", s.selection);
+
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Hollow","point":[10,10,15]}]}));
+    assert_eq!(run(&mut s, "select.linked", Value::Null)["selected"], 6);
+    assert!(on(&s, "Hollow").len() == 6 && !on(&s, "Hollow").iter().any(outside), "the hollow only: {:?}", s.selection);
+
+    // An edge of the hollow and a face of the other body: each its own piece.
+    run(&mut s, "select.set", json!({"items":[{"type":"edge","body":"Hollow","point":[10,5,15]}, {"type":"face","body":"Block","point":[45,5,10]}]}));
+    assert_eq!(run(&mut s, "select.linked", json!({}))["selected"], 12, "faces only: the picked edge is not kept");
+    assert_eq!((on(&s, "Hollow").iter().any(outside), on(&s, "Hollow").len(), on(&s, "Block").len()), (false, 6, 6));
+
+    // `add` keeps what was selected, a face at the point it was picked.
+    let off_middle = Vec3::new(42.0, 3.0, 10.0);
+    run(
+        &mut s,
+        "select.set",
+        json!({"items":[{"type":"edge","body":"Hollow","point":[10,0,20]}, {"type":"face","body":"Block","point":off_middle}]}),
+    );
+    let Some(Sel::Face { index: top, .. }) = s.selection.last().cloned() else { panic!("{:?}", s.selection) };
+    assert_eq!(run(&mut s, "select.linked", json!({"body":"Block", "faces":[top], "add":true}))["selected"], 7);
+    assert!(s.selection.contains(&Sel::Face { body: "Block".into(), index: top, point: off_middle }), "{:?}", s.selection);
+    assert!(s.selection.iter().any(|x| matches!(x, Sel::Edge { .. })), "{:?}", s.selection);
+
+    let selected = s.selection.clone();
+    for params in [
+        json!({"body":"Block"}),
+        json!({"faces":[0]}),
+        json!({"edges":[0]}),
+        json!({"body":"Block", "faces":[], "edges":[]}),
+        json!({"body":"Missing", "faces":[0]}),
+        json!({"body":"Block", "faces":[6]}),
+        json!({"body":"Block", "edges":[u64::MAX]}),
+        json!({"body":"Block", "faces":[-1]}),
+        json!({"body":"Block", "faces":[0], "extra":true}),
+        json!({"body":"Block", "faces":[0], "angle_deg":0}),
+        json!({"body":"Block", "faces":[0], "angle_deg":180}),
+        json!({"body":"Block", "faces":[0], "angle_deg":"45"}),
+        json!([]),
+    ] {
+        assert!(s.execute("select.linked", &params).is_err(), "{params}");
+        assert_eq!(s.selection, selected, "{params}");
+    }
+    assert_eq!(history, (s.undo.len(), s.redo.len()), "selecting is not an undo step");
+}
+
+/// #18099: `angle_deg` stops the selection at sharper edges. On a 20 mm box with one top edge
+/// rounded and the opposite one chamfered at 45°, the top's tangent faces are the round and the
+/// side below it; up to 45° also the chamfer and the side below that; up to 90° all 8 faces.
+#[test]
+fn select_linked_stops_at_edges_over_the_angle() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name":"Block", "length":20, "width":20, "height":20}));
+    run(&mut s, "solid.fillet", json!({"edges": [[20, 10, 20]], "radius": 4}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[0, 10, 20]], "distance": 4}));
+    let top = json!({"items":[{"type":"face","body":"Block","point":[10,10,20]}]});
+    for (angle, faces) in [(1.0, 3), (44.0, 3), (45.0, 5), (89.0, 5), (90.0, 8), (179.0, 8)] {
+        run(&mut s, "select.set", top.clone());
+        assert_eq!(run(&mut s, "select.linked", json!({"angle_deg": angle}))["selected"], faces, "up to {angle}°");
+    }
+    // From the edge between the top and the front, up to 1°: the top's three faces and the front.
+    run(&mut s, "select.set", json!({"items":[{"type":"edge","body":"Block","point":[10,0,20]}]}));
+    assert_eq!(run(&mut s, "select.linked", json!({"angle_deg": 1}))["selected"], 4);
+
+    // An open tube of four walls, a surface body: all four without a limit, one wall below 90°.
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Square"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [40, 0], "p1": [50, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "surface.extrude", json!({"sketch": "Square", "distance": "10 mm", "name": "Tube", "body_name": "Tube"}));
+    for (params, faces) in [(json!({}), 4), (json!({"angle_deg": 45}), 1), (json!({"angle_deg": 90}), 4)] {
+        run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Tube","point":[45,0,5]}]}));
+        assert_eq!(run(&mut s, "select.linked", params.clone())["selected"], faces, "{params}");
+    }
+}
+
 /// #18098 (review): a hole is told from the faces' loops, not from boxes, so a square face that
 /// sits in the box of an L-shaped face, but outside the face, keeps its edges; two loops that only
 /// meet at a vertex are two loops; and `add` keeps an edge the user picked as it was picked.

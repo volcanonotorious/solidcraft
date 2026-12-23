@@ -1,0 +1,10 @@
+{
+  "en": { "cmd.select.linked": "Select Linked Faces", "ui.selectLinkedUpTo": "Select Linked Faces up to Angle" },
+  "ar": { "cmd.select.linked": "تحديد الأوجه المتصلة", "ui.selectLinkedUpTo": "تحديد الأوجه المتصلة حتى زاوية" },
+  "de": { "cmd.select.linked": "Verbundene Flächen auswählen", "ui.selectLinkedUpTo": "Verbundene Flächen bis Winkel auswählen" },
+  "he": { "cmd.select.linked": "בחירת פאות מקושרות", "ui.selectLinkedUpTo": "בחירת פאות מקושרות עד זווית" },
+  "ja": { "cmd.select.linked": "つながった面を選択", "ui.selectLinkedUpTo": "角度を指定してつながった面を選択" },
+  "ko": { "cmd.select.linked": "연결된 면 선택", "ui.selectLinkedUpTo": "각도 이내로 연결된 면 선택" },
+  "vi": { "cmd.select.linked": "Chọn các mặt liên kết", "ui.selectLinkedUpTo": "Chọn các mặt liên kết đến góc" },
+  "zh": { "cmd.select.linked": "选择相连面", "ui.selectLinkedUpTo": "按角度选择相连面" }
+}
