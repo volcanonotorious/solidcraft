@@ -12,13 +12,13 @@ use solidcraft_doc::construct::{AxisDef, DatumItem, GeoRef, PointDef};
 use solidcraft_doc::{FeatureKind, PlaneRef};
 
 use super::CommandSpec;
-use super::features::{add_feature, check_expr, plane_param, sketch_id};
+use super::features::{add_feature, check_expr, plane_param, point_param, sketch_id};
 use crate::params::{bad, opt_vec3, req_expr, str_, vec3};
 use crate::schema::construct::{
     AxisEdgeParams, AxisNormalToFaceParams, AxisThroughCylinderParams, AxisTwoPlanesParams, AxisTwoPointsParams, MidplaneParams,
     PlaneAlongPathParams, PlaneAxisPointParams, PlanePerpendicularParams, PlaneSquareToLineParams, PlaneTangentParams, PlaneThreePointsParams,
-    PlaneTwoEdgesParams, PointAlongPathParams, PointAverageParams, PointCenterParams, PointEdgePlaneParams, PointThreePlanesParams,
-    PointTwoEdgesParams, PointVertexParams,
+    PlaneTwoEdgesParams, PointAlongPathParams, PointAverageParams, PointCenterParams, PointCoordinatesParams, PointEdgePlaneParams,
+    PointThreePlanesParams, PointTwoEdgesParams, PointVertexParams,
 };
 use crate::schema::features::FeatureResult;
 use crate::schema::{TypedContract, output_schema_for};
@@ -39,6 +39,7 @@ const POINT_CENTER_CONTRACT: TypedContract<PointCenterParams> = TypedContract::n
 const POINT_EDGE_PLANE_CONTRACT: TypedContract<PointEdgePlaneParams> = TypedContract::new();
 const POINT_ALONG_PATH_CONTRACT: TypedContract<PointAlongPathParams> = TypedContract::new();
 const POINT_AVERAGE_CONTRACT: TypedContract<PointAverageParams> = TypedContract::new();
+const POINT_COORDINATES_CONTRACT: TypedContract<PointCoordinatesParams> = TypedContract::new();
 const PLANE_MIDPLANE_CONTRACT: TypedContract<MidplaneParams> = TypedContract::new();
 const PLANE_TWO_EDGES_CONTRACT: TypedContract<PlaneTwoEdgesParams> = TypedContract::new();
 const PLANE_AXIS_POINT_CONTRACT: TypedContract<PlaneAxisPointParams> = TypedContract::new();
@@ -121,6 +122,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&POINT_AVERAGE_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .params("points: two or more point refs (vertices, sketch points, points), in any order; the new point sits at their average; name?"),
+    // Last of the points: one picked vertex or point makes a Point At Vertex when the picks choose.
+    CommandSpec::new("construct.point.coordinates", "Point At Coordinates", crate::checked!("construct.point.coordinates", point_coordinates)).begins_edit()
+        .at("SOLID", "CONSTRUCT")
+        .icon("point_coordinates")
+        .contract(&POINT_COORDINATES_CONTRACT)
+        .output(output_schema_for::<FeatureResult>)
+        .params("at: [x,y,z] (numbers in mm or length expressions, from the design's origin); from?: point ref (vertex, sketch point, point): `at` is then how far the point is from there along X, Y and Z, and it follows that point; name?"),
     CommandSpec::new("construct.plane.midplane", "Midplane", crate::checked!("construct.plane.midplane", plane_mid)).begins_edit()
         .at("SOLID", "CONSTRUCT")
         .icon("plane_midplane")
@@ -530,6 +538,10 @@ fn point_average(s: &mut Session, p: &Value) -> Result<Value> {
     point_of_picks(s, p, "construct.point.average")
 }
 
+fn point_coordinates(s: &mut Session, p: &Value) -> Result<Value> {
+    point_of_picks(s, p, "construct.point.coordinates")
+}
+
 /// The points of a point at their average, read and checked as `construct.point.average` reads
 /// them, with their picks named in `st`.
 fn average_points(s: &Session, cmd: &str, p: &Value, st: &solidcraft_doc::ModelState) -> Result<Vec<GeoRef>> {
@@ -567,6 +579,10 @@ pub(crate) fn picked_point_in(s: &Session, cmd: &str, p: &Value, st: &solidcraft
         }
         "construct.point.along_path" => PointDef::AlongPath { path: pick("path")?, t: t_param(s, p, cmd)?, chain: chain_param(p, cmd)? },
         "construct.point.average" => PointDef::Average { points: average_points(s, cmd, p, st)? },
+        "construct.point.coordinates" => PointDef::Coordinates {
+            at: point_param(s, p, "at", cmd)?.ok_or_else(|| bad(cmd, "`at` is required: a point [x, y, z] of numbers or length expressions"))?,
+            from: p.get("from").map(|_| pick("from")).transpose()?,
+        },
         _ => return Ok(None),
     }))
 }
@@ -597,8 +613,9 @@ fn crossing_twice(s: &Session, p: &Value, component: u64) -> Option<bool> {
 
 /// A point made of picks as its command and saved references, each under the parameter of the
 /// command that takes it ([`picked_point`] backwards). A point at the average of points gives
-/// each of its points under `points`, in order: that parameter is a list. `None`: a point along
-/// a path, which has its own form.
+/// each of its points under `points`, in order: that parameter is a list. A point at coordinates
+/// gives the point they are measured from, if it has one. `None`: a point along a path, which has
+/// its own form.
 pub fn picked_point_refs(def: &PointDef) -> Option<(&'static str, Vec<(&'static str, &GeoRef)>)> {
     Some(match def {
         PointDef::At { point } => ("construct.point.vertex", vec![("point", point)]),
@@ -607,6 +624,7 @@ pub fn picked_point_refs(def: &PointDef) -> Option<(&'static str, Vec<(&'static 
         PointDef::Center { of } => ("construct.point.center", vec![("of", of)]),
         PointDef::EdgeAndPlane { edge, plane, .. } => ("construct.point.edge_plane", vec![("edge", edge), ("plane", plane)]),
         PointDef::Average { points } => ("construct.point.average", points.iter().map(|p| ("points", p)).collect()),
+        PointDef::Coordinates { from, .. } => ("construct.point.coordinates", from.iter().map(|p| ("from", p)).collect()),
         PointDef::AlongPath { .. } => return None,
     })
 }

@@ -957,14 +957,53 @@ impl Walk for PointDef {
     fn walk_exprs<'a>(&'a self, f: &mut dyn FnMut(ExprItem<'a>)) {
         match self {
             PointDef::AlongPath { t, .. } => f(("Distance (0 to 1)", t, Kind::Unitless, ExprRole::Input)),
+            PointDef::Coordinates { at, from } => {
+                for (label, e) in ["X", "Y", "Z"].into_iter().zip(at) {
+                    f((label, e, Kind::Length, ExprRole::Placement));
+                }
+                plane_exprs(from.iter().collect(), f);
+            }
             other => plane_exprs(other.refs(), f),
         }
     }
     fn walk_exprs_mut<'a>(&'a mut self, f: &mut dyn FnMut(ExprItemMut<'a>)) {
         match self {
             PointDef::AlongPath { t, .. } => f(("Distance (0 to 1)", t, Kind::Unitless, ExprRole::Input)),
+            PointDef::Coordinates { at, from } => {
+                for (label, e) in ["X", "Y", "Z"].into_iter().zip(at) {
+                    f((label, e, Kind::Length, ExprRole::Placement));
+                }
+                plane_exprs_mut(from.iter_mut().collect(), f);
+            }
             other => plane_exprs_mut(other.refs_mut(), f),
         }
     }
-    construct_geometry!();
+    fn walk_refs<'a>(&'a self, f: &mut dyn FnMut(RefItem<'a>)) {
+        for r in self.refs() {
+            r.walk_feature_refs(f, 0);
+        }
+    }
+    fn walk_refs_mut<'a>(&'a mut self, f: &mut dyn FnMut(RefItemMut<'a>)) {
+        for r in self.refs_mut() {
+            r.walk_feature_refs_mut(f, 0);
+        }
+    }
+    // Coordinates from the origin are a place. Those from a point are how far it is from there,
+    // which turns with a frame but does not shift (`FeatureKind::transform_geometry`).
+    fn walk_geometry<'a>(&'a self, f: &mut dyn FnMut(GeoItem<'a>)) {
+        if let PointDef::Coordinates { at, from: None } = self {
+            return f(Geo::Placement(at));
+        }
+        for r in self.refs() {
+            f(Geo::Construct(r));
+        }
+    }
+    fn walk_geometry_mut<'a>(&'a mut self, f: &mut dyn FnMut(GeoItemMut<'a>)) {
+        if let PointDef::Coordinates { at, from: None } = self {
+            return f(Geo::Placement(at));
+        }
+        for r in self.refs_mut() {
+            f(Geo::Construct(r));
+        }
+    }
 }

@@ -784,6 +784,13 @@ Revolve and Extrude's To Object, a surface patch's pass-through points, and Move
 points), a circular edge stands for its centre. A hovered circle shows a small star at its centre.
 A construction point keeps the edge, so it follows the circle's centre as the model changes.
 
+**Point At Coordinates** (**Construct › Points**, `construct.point.coordinates`) puts a construction
+point at the **X**, **Y** and **Z** you type, each with a unit or an expression (`25`, `1 in`,
+`width / 2`). They are measured from the design's origin. Pick a vertex, sketch point or
+construction point in **From** to measure from it instead: the new point then follows it. Other
+tools then take that place as a point: an axis or plane through points, or Move/Copy's **Point to
+Point**.
+
 `timeline.inspect {feature}` returns a feature's `definition`: the fields `timeline.edit` changes,
 with their current values. `timeline.edit {feature, set}` merges `set` into that definition
 (objects are merged field by field, anything else replaces the value), rebuilds the feature and

@@ -289,6 +289,7 @@ plus	false
 point	false
 point_along_path	false
 point_center	false
+point_coordinates	false
 point_edge_plane	false
 point_three_planes	false
 point_two_edges	false
