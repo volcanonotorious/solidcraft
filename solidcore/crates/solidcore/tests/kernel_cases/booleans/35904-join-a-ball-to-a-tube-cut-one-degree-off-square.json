@@ -1,0 +1,53 @@
+{
+  "area": "booleans",
+  "bodies": {
+    "b1": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [
+        "b1",
+        "b2"
+      ],
+      "op": "boolean",
+      "outputs": [
+        "b3"
+      ],
+      "params": {
+        "op": "union"
+      }
+    }
+  ],
+  "case": "35904-join-a-ball-to-a-tube-cut-one-degree-off-square",
+  "expected": {
+    "body_count": 1,
+    "method": "V = tube + ball - common = 20 pi cos a + 4 pi / 3 - common. The tube is the unit circle on a plane a off square to x, carried 20 along x, so its end is a great disc of the ball. Every line along x inside the tube meets the end within the ball, so the common part's length along it is sqrt(1 - y^2 - z^2) - y tan a, and over the tube's section the odd term drops out: common = cos a times the integral over t from 0 to 2 pi of (1 - q^(3/2)) / (3 (1 - q)), q = sin^2 a cos^2 t (a = 1 degree: common 2.094390377)",
+    "source": "analytic",
+    "tolerance": {
+      "rel": 1e-08
+    },
+    "volume_mm3": 64.916683304
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "records": "35904-join-a-ball-to-a-tube-cut-one-degree-off-square.bodies.json.gz",
+  "result": [
+    {
+      "body": "Tube",
+      "made": "b3"
+    }
+  ],
+  "sources": [
+    "issue 35904"
+  ],
+  "ungraded": [],
+  "what": "a ball of radius 1 joined to the end of a tube of radius 1 whose section is 1 degree off square to its path: one solid of tube, ball and flat start. The ball meets the wall in two half circles through its poles, where the two part by 1.5e-4 at most. Every start point of the second curve was dropped for its small angle, and beside the pole the wall was read inside the ball: the join gave back the ball alone (volume 4.18879) and no error",
+  "why_not": []
+}

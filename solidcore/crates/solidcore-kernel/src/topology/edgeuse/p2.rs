@@ -448,6 +448,22 @@ fn step_off_into(
         .copied()
         .ok_or_else(|| null("DropPointsToTangentPlane: no point"))?;
 
+    // Not upstream (issue 35904): beside a pole the drop can miss the start point by most of the
+    // step (`foot_where_the_drop_misses`)
+    if uv_domain.contains_point(uv_guess, 0.0) {
+        if let Some(foot) = foot_where_the_drop_misses(
+            k,
+            surface,
+            &uv_domain,
+            uv_guess,
+            start_point,
+            step_off_distance,
+            face_rec.tolerance,
+        )? {
+            uv_guess = foot;
+        }
+    }
+
     // Return an error if we step off the face UVDomain.
     if !uv_domain.contains_point(uv_guess, 0.0) {
         // Use NORMALIZE here: if the point is past the end of the Face, we don't want
@@ -532,6 +548,47 @@ fn step_off_into(
     out.face_normal = normal;
     out.uv = uv_found;
     Ok(None)
+}
+
+/// The foot on `surface` of a step's start point, where `dropped`, the start point's drop on the
+/// tangent plane at the edge, misses it by more than half the step; `None` where the drop is near
+/// it, or the start point has no foot in the domain (not upstream, issue 35904).
+///
+/// The drop is linear in the parameters, which holds for a step that is short beside the distance
+/// to a pole. From an edge 4e-4 off a sphere's pole a step of 1.1e-3 along the parallel is 2.7
+/// radians of longitude in the drop and 1.2 on the sphere. From there the solve for the point at
+/// the step's distance settled on the other of its two answers, the step's mirror image across
+/// the edge, and a face was read on the wrong side of the edge.
+fn foot_where_the_drop_misses(
+    k: &Kernel,
+    surface: &Surface,
+    uv_domain: &crate::geom::extent2d::Extent2d,
+    dropped: Point2,
+    start_point: Point3,
+    step: f64,
+    tolerance: f64,
+) -> Result<Option<Point2>> {
+    if surface.evaluate_point(k, dropped)?.distance(start_point) <= 0.5 * step {
+        return Ok(None);
+    }
+    let feet = surface_global_point_solve(
+        k,
+        surface,
+        uv_domain,
+        SolverOperation::Normalize,
+        start_point,
+        tolerance,
+        SolutionRequested::All,
+    )?;
+    let mut nearest: Option<(f64, Point2)> = None;
+    for foot in &feet {
+        let uv = Point2::new(foot.param(0)?, foot.param(1)?);
+        let distance = surface.evaluate_point(k, uv)?.distance(start_point);
+        if uv_domain.contains_point(uv, 0.0) && nearest.is_none_or(|(best, _)| distance < best) {
+            nearest = Some((distance, uv));
+        }
+    }
+    Ok(nearest.map(|(_, uv)| uv))
 }
 
 /// `IsConvexRadialSector`: true when, at `num_samples` evenly spaced interior samples
@@ -1447,7 +1504,48 @@ fn ignored<T>(r: Result<T>) -> Result<Option<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::axis2_placement::Axis2Placement;
+    use crate::surface::sphere::Sphere;
     use crate::topology::{Edge, EdgeId, Edgeuse, EdgeuseOwner, Vertex};
+
+    /// From a point `rho` off a unit sphere's pole a step `s` along the parallel's tangent
+    /// `(1, 0)` starts at `(s, rho)` over the pole's tangent plane, and its foot is that point's
+    /// direction from the centre. A step short beside `rho` keeps the drop.
+    #[test]
+    fn a_step_beside_a_pole_starts_from_its_own_side() {
+        let k = Kernel::default();
+        let axes = Axis2Placement::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        let ball = Surface::from(Sphere::create_canonical(&k, &axes, 1.0).unwrap());
+        let domain = crate::geom::extent2d::Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        let rho = 4e-4;
+        let at = Point3::new(0.0, rho, f64::sqrt(1.0 - rho * rho));
+        let uv = foot_where_the_drop_misses(&k, &ball, &domain, domain.min(), at, 1e-9, 1e-5)
+            .unwrap()
+            .unwrap();
+        for step in [1e-5, 1.1e-3, 1.7e-3, 5e-3] {
+            for side in [-1.0, 1.0] {
+                let start = at + Vec3::new(side * step, 0.0, 0.0);
+                let dropped =
+                    drop_points_to_tangent_plane(&k, &ball, uv, Side::Left, Side::Left, &[start])
+                        .unwrap()[0];
+                let dropped = domain.clamp_point(dropped);
+                let foot =
+                    foot_where_the_drop_misses(&k, &ball, &domain, dropped, start, step, 1e-5)
+                        .unwrap();
+                if step < rho {
+                    assert_eq!(foot, None);
+                    continue;
+                }
+                let p = ball.evaluate_point(&k, foot.unwrap()).unwrap();
+                let exact = start / start.length();
+                assert!(p.distance(exact) < 1e-9, "{step} {side}: {p:?} {exact:?}");
+            }
+        }
+    }
 
     /// A B-rep with one edge holding a single loop-less edge use.
     fn lone_edgeuse() -> (Brep, EdgeuseId) {

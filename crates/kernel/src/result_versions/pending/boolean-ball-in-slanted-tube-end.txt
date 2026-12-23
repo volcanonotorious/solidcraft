@@ -1,0 +1,1 @@
+boolean: a ball in the end of a tube of its own radius, cut a little off square, meets the wall in both its half circles, so the join keeps the tube

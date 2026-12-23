@@ -34,6 +34,7 @@ use std::collections::VecDeque;
 
 use crate::blend::fillet_section::interval::Ivl;
 use crate::blend::fillet_section::station::{ders_basis, Nurbs};
+use crate::geom::certified::{next_down, next_up};
 use crate::geom::vector3d::Vec3;
 use crate::kernel::Kernel;
 use crate::surface::surface::{Surface, SurfaceKind};
@@ -422,6 +423,27 @@ fn keeps_either_sign(b: [Ivl; 3]) -> bool {
 /// pushing a handle past `Δ`; the refit is then certified by the sign test itself.
 const HANDLE_SHARE: f64 = 1.0 - 1.0 / 1024.0;
 
+/// The sweep coordinate of a handle `l` times the offset `offset` from its joint's, `q`; for
+/// `l < 1` rounded towards the joint, so that the offset kept is at most the one asked for.
+///
+/// Along a meridian the longitudes of a traced curve differ by its rounding alone, and a span's
+/// sweep change is a few units in the last place of `q`: rounded to nearest, the share of it a
+/// handle keeps ([`HANDLE_SHARE`]) is the whole of it. With both handles at the far end the
+/// span turns back twice, and the sign test, which is an equality there, refused it.
+fn shortened(q: f64, offset: f64, l: f64) -> f64 {
+    let kept = l * offset;
+    let handle = q + kept;
+    if l < 1.0 && (handle - q).abs() > kept.abs() {
+        if handle > q {
+            next_down(handle)
+        } else {
+            next_up(handle)
+        }
+    } else {
+        handle
+    }
+}
+
 /// What [`fit_monotone_sweep`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SweepFit {
@@ -553,10 +575,10 @@ pub fn fit_monotone_sweep(
                 }
             };
             if k > 0 {
-                set(3 * k - 1, q - l * into);
+                set(3 * k - 1, shortened(q, -into, l));
             }
             if k < spans {
-                set(3 * k + 1, q + l * out);
+                set(3 * k + 1, shortened(q, out, l));
             }
         }
     };
@@ -608,21 +630,22 @@ pub fn fit_monotone_sweep(
         }
         apply(uv, &lambda);
     }
-    // the joints a factor collapsed (the chain's ends included): a handle offset across
-    // the sweep kept on each side. A joint where the sweep turns is left as the points the
-    // trace placed have it: each span is monotone, the points are on the curve within the
-    // trace's tolerance, and no choice of handles moves them (see the function doc).
+    // the joints a factor shortened (the chain's ends included): no handle fell on the joint
+    // itself. A joint where the sweep turns is left as the points the trace placed have it: each
+    // span is monotone, the points are on the curve within the trace's tolerance, and no choice
+    // of handles moves them (see the function doc).
     let across_of = |p: Vec3| if along == 0 { p.y } else { p.x };
     for (k, &l) in lambda.iter().enumerate() {
-        if l != 0.0 {
+        if l == 1.0 {
             continue;
         }
-        let Some(q) = original.get(3 * k).map(|&p| across_of(p)) else {
+        let Some(&q) = uv.get(3 * k) else {
             return Ok(Err(SweepRefusal::Shape));
         };
-        let into = k.checked_sub(1).and_then(|i| original.get(3 * i + 2));
-        let out = original.get(3 * k + 1).filter(|_| k < spans);
-        if [into, out].iter().flatten().any(|&&p| across_of(p) == q) {
+        let into = k.checked_sub(1).and_then(|i| uv.get(3 * i + 2));
+        let out = uv.get(3 * k + 1).filter(|_| k < spans);
+        let collapsed = |p: Vec3| sweep_of(p) == sweep_of(q) && across_of(p) == across_of(q);
+        if [into, out].iter().flatten().any(|&&p| collapsed(p)) {
             return Ok(Err(SweepRefusal::Degenerate));
         }
     }
@@ -1682,6 +1705,37 @@ mod tests {
         }
         let (l, r) = (uv[3] - uv[2], uv[4] - uv[3]);
         assert!((l.x * r.y - l.y * r.x).abs() <= 1e-15, "G1 at the joint");
+    }
+
+    /// Along a meridian a span's sweep change is a few units in the last place of u, and the share
+    /// of it a handle keeps must round below it: with 1 to 9 units between the ends and handles
+    /// 1e-12 past both, the fit leaves each handle between the ends and the span monotone. The 3D
+    /// span runs 1e-6 of a turn round the axis, so its longitude is monotone.
+    #[test]
+    fn a_trim_along_a_meridian_is_fitted_within_its_rounding() {
+        let k = &Kernel::default();
+        let s = ball(k);
+        let (u0, v) = (0.7515, [0.20, 0.21]);
+        let (_, h) = spans(k, &s, Point2::new(u0, v[0]), Point2::new(u0 + 1e-6, v[1]));
+        let xyz = [h[0], h[0] + h[1] / 3.0, h[2] - h[3] / 3.0, h[2]];
+        let mut u1 = u0;
+        for units in 1..10 {
+            u1 = u1.next_up();
+            let third = (v[1] - v[0]) / 3.0;
+            let mut uv = [
+                Vec3::new(u0, v[0], 0.0),
+                Vec3::new(u0 + 1e-12, v[0] + third, 0.0),
+                Vec3::new(u1 - 1e-12, v[1] - third, 0.0),
+                Vec3::new(u1, v[1], 0.0),
+            ];
+            assert_eq!(sphere_bezier_sweep(&s, uv, xyz), SpanSweep::TurnsBack);
+            let fit = fit_monotone_sweep(k, &s, &mut uv, &xyz, 1e-4)
+                .unwrap()
+                .unwrap();
+            assert_eq!(fit.refitted, 1, "{units}");
+            assert!(uv.iter().all(|p| u0 <= p.x && p.x <= u1), "{units}: {uv:?}");
+            assert_eq!(sphere_bezier_sweep(&s, uv, xyz), SpanSweep::Monotone);
+        }
     }
 
     /// #17110: a chain next to a pole whose points run back in u at the middle joint while

@@ -694,10 +694,21 @@ impl SurfaceIntersector<'_> {
                 || point.crv_deriv().length() < self.start_parallel_tol_radians
                 || previous.is_some_and(|p| p.point_type == IntersectionPointType::TangentCurve)
             {
+                // (not upstream, issue 35904: the point is the pole it was found beside)
+                if let Some(uvs) = self.pole_beside(k, point, previous)? {
+                    return self.compute_point_values_on(k, uvs, point, previous, step_size, sides);
+                }
+                // a pole or a collapsed edge, where the curvatures can't be read (not upstream,
+                // issue 35904: a sphere's are known at its poles too)
+                let curvatures_lost = |s: SrfIndex, uv: Point2| -> Result<bool> {
+                    let surface = self.surface(s);
+                    let sphere = matches!(surface.kind(), SurfaceKind::Sphere(_));
+                    Ok(!(self.advanced && sphere) && is_singularity(k, surface, uv)?.0)
+                };
                 let at_singularity = match previous {
                     Some(_) => {
-                        is_singularity(k, self.surface(SrfIndex::First), uv_values[0])?.0
-                            || is_singularity(k, self.surface(SrfIndex::Second), uv_values[1])?.0
+                        curvatures_lost(SrfIndex::First, uv_values[0])?
+                            || curvatures_lost(SrfIndex::Second, uv_values[1])?
                     }
                     None => false,
                 };
@@ -761,8 +772,11 @@ impl SurfaceIntersector<'_> {
                     };
                     let (sing, sing_dir) = is_singularity(k, self.surface(s), uv)?;
                     if sing {
-                        // Not upstream: a point on the degenerate boundary is the pole
-                        if self.place_at_pole(k, s, sing_dir, point)? {
+                        // Not upstream: a point on the degenerate boundary is the pole (one the
+                        // curvatures gave a direction, on a sphere, has its place and keeps it)
+                        let directed = point.point_type != IntersectionPointType::Crossing
+                            && matches!(self.surface(s).kind(), SurfaceKind::Sphere(_));
+                        if !directed && self.place_at_pole(k, s, sing_dir, point)? {
                             return Ok(());
                         }
                         // step back along the 3D curve and recompute the tangents
@@ -841,6 +855,77 @@ impl SurfaceIntersector<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Not upstream (issue 35904): the parameters, on both surfaces, of the pole of a sphere that
+    /// `point` was found beside, when the pole itself is a point where the surfaces touch. `None`
+    /// at the pole, and for a trace on its way out from it (`previous` beside it too).
+    ///
+    /// Where two surfaces are parallel within the tolerance of a pole, the point meant is the
+    /// pole: a solve in the sphere's own parameters, which are singular there, stops short of it by
+    /// up to a millionth, and each step from there stops short again. The longitudes of such points
+    /// are those of their errors, and their trims turn by any angle within a span.
+    ///
+    /// # Errors
+    ///
+    /// Those of the evaluations and the point solve.
+    fn pole_beside(
+        &self,
+        k: &Kernel,
+        point: &TsectPnt,
+        previous: Option<&TsectPnt>,
+    ) -> Result<Option<[Point2; 2]>> {
+        use super::p1::{pick, surface_evaluate_normal};
+        if !self.advanced {
+            return Ok(None);
+        }
+        let tol = self.this_approx_tol_3d;
+        for (s, other) in [
+            (SrfIndex::First, SrfIndex::Second),
+            (SrfIndex::Second, SrfIndex::First),
+        ] {
+            let ball = self.surface(s);
+            if !matches!(ball.kind(), SurfaceKind::Sphere(_)) {
+                continue;
+            }
+            let domain = pick(&self.uv_domains, s);
+            let uv = point.uv_pos(s);
+            for v in [domain.min().y, domain.max().y] {
+                let at = Point2::new(uv.x, v);
+                if uv.y == v || !is_singularity(k, ball, at)?.0 {
+                    continue;
+                }
+                let pole = ball.evaluate_point(k, at)?;
+                let beside = |p: Point3| p.closer_than(tol, pole);
+                if !beside(point.srf_pos(s)) || previous.is_some_and(|p| beside(p.crv_pos())) {
+                    continue;
+                }
+                let foot = surface_local_point_solve_normalize(
+                    k,
+                    self.surface(other),
+                    pick(&self.uv_domains, other),
+                    pole,
+                    point.uv_pos(other),
+                )?;
+                let Some(foot) = foot.map(|[u, v]| Point2::new(u, v)) else {
+                    continue;
+                };
+                let normal = surface_evaluate_normal(k, ball, at)?;
+                let across = surface_evaluate_normal(k, self.surface(other), foot)?;
+                if self
+                    .surface(other)
+                    .evaluate_point(k, foot)?
+                    .closer_than(tol / 100.0, pole)
+                    && normal.cross(across).length() < self.start_parallel_tol_radians
+                {
+                    return Ok(Some(match s {
+                        SrfIndex::First => [at, foot],
+                        SrfIndex::Second => [foot, at],
+                    }));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Not upstream: places `point`, singular on surface `s` (collapsing along

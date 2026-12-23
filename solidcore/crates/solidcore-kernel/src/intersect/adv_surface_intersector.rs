@@ -98,6 +98,18 @@
 //!   whose box diagonal exceeds twice the tolerance and that is not tangent,
 //!   coincident or touching; skipped below `2 tol / modelSize` radians; rejected
 //!   traces and their start points are remembered.
+//! - **Open curves from low-angle starts** (not upstream, issue 35904). A trace on probation
+//!   that is open is a curve of the intersection too when the surfaces cross along it: two
+//!   surfaces a small angle apart (a ball of the tube's radius in a tube's end a degree off
+//!   square) keep every start point of a long curve under the 5/2 degree tests. Such a trace is
+//!   kept when it leaves a point where the surfaces touch, as one of the two curves that cross
+//!   there, and the surfaces part by more than the tolerance to both sides of it somewhere along
+//!   it (`probation_arc_parts`), and only when no other start traced the same curve: it is set
+//!   aside, and joined to the curves after the loop. One along which the surfaces stay within
+//!   the tolerance is a contact, and is rejected as before.
+//! - **Curvatures of a sphere** (not upstream, issue 35904). They are read from the radius, not
+//!   from the partials, which vanish at its poles (`even_chart_at`); so where two curves cross at
+//!   a pole each keeps its own direction, and a trace that comes to one goes on as anywhere else.
 //! - **Singular start direction** (not upstream, WR-512). A curve starting at a
 //!   singularity takes its first direction from the first singular direction that
 //!   points into both domains, whose angle is the search's `dAngleMin`, before the
@@ -140,7 +152,7 @@ use crate::surface::distance_bound::BezierPatches;
 use crate::surface::surface::p2::{
     compute_surface_point_type, drop_vectors, evaluate_geometric, LocalSurfaceType, TsectCurveType,
 };
-use crate::surface::surface::Surface;
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::surface::surface_cache::p1::{BezierPatch, SurfaceCache};
 
 mod tangent_contacts;
@@ -216,6 +228,25 @@ pub struct InteriorCurves {
     pub curve_types: Vec<TsectCurveType>,
     /// `rDeviations`: the deviation of each curve.
     pub deviations: Vec<f64>,
+}
+
+impl InteriorCurves {
+    /// Appends curve `i` of `other`, of the type `kind`, when all its parts are there.
+    fn push_curve_of(&mut self, other: &Self, i: usize, kind: TsectCurveType) {
+        let (Some(c3), Some(uv1), Some(uv2), Some(&deviation)) = (
+            other.curves_3d.get(i),
+            other.surface1_uv_curves.get(i),
+            other.surface2_uv_curves.get(i),
+            other.deviations.get(i),
+        ) else {
+            return;
+        };
+        self.curves_3d.push(c3.clone());
+        self.surface1_uv_curves.push(uv1.clone());
+        self.surface2_uv_curves.push(uv2.clone());
+        self.curve_types.push(kind);
+        self.deviations.push(deviation);
+    }
 }
 
 /// The advanced surface/surface intersector (`SmAdvSurfaceIntersector`).
@@ -706,6 +737,9 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
         // low-angle start points on them are not traced again.
         let mut rejected_curves: Vec<Curve> = Vec::new();
         let mut rejected_caches = DropPointCaches::default();
+        // Not upstream (issue 35904): the open curves traced from low-angle start points at
+        // which the surfaces cross and part; kept after the loop where no other start traced them
+        let mut parted = InteriorCurves::default();
         // The smallest normal angle worth tracing from: on a transversal loop of radius
         // r between surfaces of relative curvature radius R the normals differ by about
         // r/R, so loops above the tolerance on surfaces curved at model scale stay above
@@ -836,6 +870,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             // a low-angle start point only yields output when it traced a closed
             // loop that is not a single point within tolerance
             let keep_curve = !low_angle_start || self.probation_loop_is_large()?;
+            let crossing_arc = !keep_curve && self.probation_arc_parts(min_loop_angle_rad)?;
 
             // turn m_vCurvePoints into an intersection curve
             let num_curves = out.curves_3d.len();
@@ -856,6 +891,9 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                         )
                     ));
             if reject {
+                if crossing_arc && out.curves_3d.len() == num_curves + 1 {
+                    parted.push_curve_of(out, num_curves, TsectCurveType::NearTangent);
+                }
                 while out.curves_3d.len() > num_curves {
                     if let Some(c) = out.curves_3d.pop() {
                         rejected_curves.push(c);
@@ -878,6 +916,25 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 rejected_curves.push(Curve::from(BSplineCurve::create_degenerate_curve(
                     3, surf_pnt,
                 )?));
+            }
+        }
+
+        // Not upstream (issue 35904): the open curves of low-angle starts nothing else traced
+        for (i, curve) in parted.curves_3d.iter().enumerate() {
+            let ivl = curve.natural_interval();
+            let mut found = false;
+            for x in [0.25, 0.5, 0.75] {
+                let p = curve.evaluate_point(k, ivl.evaluate(x))?;
+                found |= self.base.is_point_on_curve_cached(
+                    k,
+                    p,
+                    &out.curves_3d,
+                    None,
+                    &mut drop_caches,
+                )?;
+            }
+            if !found {
+                out.push_curve_of(&parted, i, TsectCurveType::NearTangent);
             }
         }
 
@@ -1089,6 +1146,46 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             });
         }
         Ok(loop_box.is_some_and(|b| b.size().length() > 2.0 * self.base.this_approx_tol_3d))
+    }
+
+    /// Whether the open trace just made from a low-angle start is a crossing of the surfaces
+    /// (issue 35904, module docs): it leaves a point where the surfaces touch, ends at another or
+    /// on a domain's boundary, and at some point between them the surfaces part by more than the
+    /// tolerance to both sides of it.
+    ///
+    /// Where the surfaces touch and part, two curves cross, and either stays at a small angle for
+    /// as long as the other is near: left out, it takes every loop through that point with it. A
+    /// curve from boundary to boundary beside no such point is the sliver an edge leaves that
+    /// weaves about the other surface by the error of its own fit; the imprint takes the edge for
+    /// it (`boolean::topology_intersector::edge_along_face`).
+    ///
+    /// Points under `min_angle`, the angle no start is traced from, say nothing: there the
+    /// surfaces need the whole model to part.
+    fn probation_arc_parts(&self, min_angle: f64) -> Result<bool> {
+        if self.base.curve_is_closed {
+            return Ok(false);
+        }
+        let [first, inner @ .., last] = self.base.curve_points() else {
+            return Ok(false);
+        };
+        let mut from_touch = false;
+        for &id in [first, last] {
+            let end = self.base.point(id)?;
+            let touches = end.point_type.is_tangent_type()
+                || end.point_type == IntersectionPointType::Singularity;
+            if !(touches || end.is_bounded()) {
+                return Ok(false);
+            }
+            from_touch |= touches;
+        }
+        let mut parts = false;
+        for &id in inner {
+            let point = self.base.point(id)?;
+            let angle = point.tangent_plane_angle_rad;
+            parts |= min2(angle, PI - angle) >= min_angle
+                && parts_both_ways(point, self.base.this_approx_tol_3d);
+        }
+        Ok(from_touch && parts)
     }
 
     // ---- Gauss maps --------------------------------------------------------------------------
@@ -1525,6 +1622,60 @@ fn flush_curve(
     r
 }
 
+/// Whether the two surfaces at the intersection point `p` part by more than `tol` to both sides
+/// of the curve through it.
+///
+/// Square to the curve, at the distance `w` from it, one surface stands off the other by `a w +
+/// c w^2 / 2`: `a` the sine of the angle between the normals and `c` the difference of the two
+/// normal curvatures in that direction. To the side where both terms have one sign that grows
+/// past `tol`; to the other it goes no farther than `a^2 / (2 |c|)` before it turns back, to
+/// close on a second curve where the two are nearly tangent (two circles through the poles, for
+/// a ball in the slanted end of its tube). `false` where a surface has no tangent plane.
+fn parts_both_ways(p: &TsectPnt, tol: f64) -> bool {
+    let n1 = p.srf_norm(SrfIndex::First);
+    let n2 = p.srf_norm(SrfIndex::Second);
+    let n2 = if n1.dot(n2) < 0.0 { -n2 } else { n2 };
+    let along = n1.cross(n2);
+    let sine = along.length();
+    if sine.is_nan() || sine <= 0.0 {
+        return false;
+    }
+    let along = along / sine;
+    // the curvature of a surface's section by the plane of `n` and `side`
+    let bend = |s: SrfIndex, n: Vec3| {
+        let side = n.cross(along);
+        let [[_, sv, svv], [su, suv, _], [suu, _, _]] = p.srf_eval_matrix(s);
+        let (e, f, g) = (su.dot(*su), su.dot(*sv), sv.dot(*sv));
+        let (x, y) = (side.dot(*su), side.dot(*sv));
+        let det = e * g - f * f;
+        let (a, b) = ((x * g - y * f) / det, (y * e - x * f) / det);
+        (*suu * (a * a) + *suv * (2.0 * a * b) + *svv * (b * b)).dot(n)
+    };
+    let c = bend(SrfIndex::Second, n2) - bend(SrfIndex::First, n1);
+    // (false for a curvature that is not a number)
+    sine * sine > 2.0 * c.abs() * tol
+}
+
+/// The evaluation matrix of a sphere of radius `radius` at the point of `eval`, in the chart whose
+/// two tangents there are unit vectors square to each other, the first along that of `eval`: the
+/// sphere bends by `1 / radius` in each, to the side `eval` bends to. `None` where `eval` has no
+/// normal or tangent.
+fn even_chart_of_sphere(eval: &[[Vec3; 3]; 3], radius: f64) -> Option<[[Vec3; 3]; 3]> {
+    let normal = eval[2][2];
+    let (_, u) = eval[1][0].length_and_unit()?;
+    let (_, v) = normal.cross(u).length_and_unit()?;
+    let bend = eval[0][2].dot(normal);
+    // along a meridian the second partial points to the centre from every point, poles included
+    let inward = normal * (bend.signum() / radius);
+    let mut even = *eval;
+    even[1][0] = u;
+    even[0][1] = v;
+    even[2][0] = inward;
+    even[1][1] = Vec3::ZERO;
+    even[0][2] = inward;
+    Some(even)
+}
+
 /// `MakeDupin` (see [`AdvSurfaceIntersector::make_dupin`]).
 fn make_dupin(surface_eval: &mut [[Vec3; 3]; 3], reference_normal: Vec3) -> Result<Dupin> {
     let geom = evaluate_geometric(surface_eval)?;
@@ -1728,7 +1879,10 @@ impl SurfaceIntersector<'_> {
             };
 
             // get otherSurf curvature properties at point
-            let geom = evaluate_geometric(point.srf_eval_matrix_mut(other))?;
+            let geom = match self.even_chart_at(point, other) {
+                Some(mut even) => evaluate_geometric(&mut even)?,
+                None => evaluate_geometric(point.srf_eval_matrix_mut(other))?,
+            };
             let prin_k1 = geom.principle_curvature1;
             let prin_k2 = geom.principle_curvature2;
             let mut prin_kv1 = geom.principle_curvature_vector1;
@@ -1799,13 +1953,13 @@ impl SurfaceIntersector<'_> {
 
             // Dupin indicatrex curves for 1st surface
             let normal0 = point.srf_norm(SrfIndex::First);
-            let d1 = make_dupin(point.srf_eval_matrix_mut(SrfIndex::First), normal0)?;
+            let d1 = self.dupin_at(point, SrfIndex::First, normal0)?;
             let (prin_k1, prin_k2, prin_kv1, prin_kv2) =
                 (d1.prin_k1, d1.prin_k2, d1.prin_k1_vec, d1.prin_k2_vec);
 
             // Compute values of second surface based upon the normal of the first
             let normal0 = point.srf_norm(SrfIndex::First);
-            let mut d2 = make_dupin(point.srf_eval_matrix_mut(SrfIndex::Second), normal0)?;
+            let mut d2 = self.dupin_at(point, SrfIndex::Second, normal0)?;
             let (prin_k1_2, prin_k2_2, prin_kv1_2, prin_kv2_2) =
                 (d2.prin_k1, d2.prin_k2, d2.prin_k1_vec, d2.prin_k2_vec);
 
@@ -2080,6 +2234,35 @@ impl SurfaceIntersector<'_> {
         Err(SolidError::intersect(OP_SING, IntersectFailure::Tangent))
     }
 
+    /// [`make_dupin`] of surface `srf` at `point`, `reference_normal` the way up.
+    fn dupin_at(
+        &self,
+        point: &mut TsectPnt,
+        srf: SrfIndex,
+        reference_normal: Vec3,
+    ) -> Result<Dupin> {
+        match self.even_chart_at(point, srf) {
+            Some(mut even) => make_dupin(&mut even, reference_normal),
+            None => make_dupin(point.srf_eval_matrix_mut(srf), reference_normal),
+        }
+    }
+
+    /// The matrix to read the curvatures of a sphere, surface `srf`, from at `point`; `None` for
+    /// any other surface.
+    ///
+    /// Not upstream (issue 35904): a ball is as round at its poles as anywhere. There its
+    /// partials vanish along the parallel, and the curvatures read from them are rounding: where
+    /// two curves cross at the pole of a ball in the slanted end of its tube, some of the
+    /// directions came out a quarter turn off, or there were none ([`even_chart_of_sphere`]).
+    fn even_chart_at(&self, point: &TsectPnt, srf: SrfIndex) -> Option<[[Vec3; 3]; 3]> {
+        match self.surface(srf).kind() {
+            SurfaceKind::Sphere(ball) => {
+                even_chart_of_sphere(point.srf_eval_matrix(srf), ball.radius())
+            }
+            _ => None,
+        }
+    }
+
     /// The singularity/coincidence case of matching principal curvatures and
     /// directions: with a previous direction the closest of `dirs`
     /// (`SM_IP_SINGULARITY`), else the direction of the smaller curvature
@@ -2140,6 +2323,101 @@ fn unbound_patch(op: &'static str) -> SolidError {
 mod tests {
     use super::*;
     use crate::math::det;
+
+    /// The curves in which the wall of a tube of radius 1, its section `tilt` off square to its
+    /// direction x, meets the ball of radius 1 about its end's centre. Both hold the end's circle
+    /// and its mirror image in the plane square to x: every point of either is at the distance 1
+    /// from the centre. On the half `y < 0` the mirror circle runs inside the wall, from pole to
+    /// pole, and the surfaces part by `sin^2 tilt / 2` between the two.
+    fn ball_in_a_slanted_tube_end(
+        k: &Kernel,
+        tilt: f64,
+    ) -> crate::surface::surface::p2::SurfaceIntersection {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::intersect::surface_intersector::p5::do_intersection;
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as Patch;
+        use crate::surface::sphere::Sphere;
+
+        let (sin, cos) = (det::sin(tilt), det::cos(tilt));
+        // the unit circle from +z through +y in the tilted plane, by quarters
+        let half = f64::sqrt(0.5);
+        let circle = [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, half),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, half),
+            (-1.0, 0.0, 1.0),
+            (-1.0, -1.0, half),
+            (0.0, -1.0, 1.0),
+            (1.0, -1.0, half),
+            (1.0, 0.0, 1.0),
+        ];
+        let row = |x: f64| {
+            circle
+                .map(|(z, y, w)| CPoint::new((x - sin * y) * w, cos * y * w, z * w, w))
+                .to_vec()
+        };
+        let around = vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ];
+        let along = vec![0.0, 0.0, 1.0, 1.0];
+        let net = Patch::new(vec![row(-20.0), row(0.0)], 1, 2, along, around).unwrap();
+        let wall = Surface::from(BSplineSurface::from_gw_nurb(&net));
+        let axes = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
+        let ball = Surface::from(Sphere::create_canonical(k, &axes, 1.0).unwrap());
+        let unit = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        do_intersection(k, &wall, &unit, &ball, &unit, [true; 2], Some(1e-5), None).unwrap()
+    }
+
+    /// The mirror circle's half inside the wall is found though the normals are nowhere more than
+    /// the tilt apart on it, under the angle every seed is held to.
+    #[test]
+    fn a_ball_in_the_slanted_end_of_its_tube_meets_the_wall_inside_too() {
+        let k = Kernel::default();
+        let tilt = PI / 180.0;
+        let curves = ball_in_a_slanted_tube_end(&k, tilt).curves_3d;
+        // the middle of the mirror circle's half inside the wall
+        let middle = Vec3::new(-det::sin(tilt), -det::cos(tilt), 0.0);
+        let through = curves.iter().any(|c| {
+            let t = c.natural_interval();
+            (0..=2000).any(|i| {
+                let p = c.evaluate_point(&k, t.evaluate(f64::from(i) / 2000.0));
+                p.unwrap().distance(middle) < 2e-3
+            })
+        });
+        assert!(through, "{} curves", curves.len());
+    }
+
+    /// The two circles cross at the ball's poles, where its partials vanish. Each curve leaves and
+    /// reaches a pole along its own circle, in the plane `x = sin y / cos` or its mirror image,
+    /// and its trim on the ball ends on the pole itself, not beside it.
+    #[test]
+    fn curves_that_cross_at_a_balls_pole_keep_their_directions_there() {
+        let k = Kernel::default();
+        for degrees in [0.5, 1.0, 3.0, 8.0, 45.0] {
+            let tilt = degrees * PI / 180.0;
+            let found = ball_in_a_slanted_tube_end(&k, tilt);
+            let count = found.curves_3d.len();
+            assert!(count >= 2, "{degrees}: {count} curves");
+            for (c, trim) in found.curves_3d.iter().zip(&found.surface2_uv_curves) {
+                let (t, trim) = (c.natural_interval(), trim.as_ref().unwrap());
+                for end in [t.min(), t.max()] {
+                    let at = c.evaluate(&k, end, 1, true, true).unwrap();
+                    let v = trim.evaluate_point(&k, end).unwrap().y;
+                    assert!(
+                        v.min(1.0 - v).abs() < 1e-12,
+                        "{degrees}: {v} at {:?}",
+                        at[0]
+                    );
+                    let (_, along) = at[1].length_and_unit().unwrap();
+                    let off = along.x.abs() - det::sin(tilt);
+                    assert!(off.abs() < 1e-9, "{degrees}: {off:e} at {:?}", at[0]);
+                }
+            }
+        }
+    }
 
     #[test]
     fn audit_483_singularity_alignment_skips_a_failed_angle() {
