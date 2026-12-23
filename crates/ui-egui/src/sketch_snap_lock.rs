@@ -4,10 +4,13 @@
 //! - a point on a curve slides along that curve;
 //! - a point on a direction from a line, or level or plumb with a point, slides along it.
 //!
+//! A click that places a point ends a locked direction, and the next lock takes a new press:
+//! the pointer is often square to the segment it just placed, which nobody asked to keep.
+//!
 //! The badges, guides and constraints of the snap stay with it, so what a click places and
 //! constrains is what the badges show.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use cad_values::Vec2;
 use egui::Pos2;
@@ -50,16 +53,24 @@ struct Lock {
 thread_local! {
     /// The locked target of the sketch point queries, beside the snap state they share.
     static LOCK: RefCell<Option<Lock>> = const { RefCell::new(None) };
+    /// The press that locked a direction has done its work: it locks nothing more.
+    static SPENT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Forget the locked target.
+/// Forget the locked target. The next press takes a new one.
 pub(crate) fn release() {
+    SPENT.with(|s| s.set(false));
     LOCK.with(|l| *l.borrow_mut() = None);
 }
 
 /// Whether a sketch point query answers with a locked target.
 pub(crate) fn locked() -> bool {
     LOCK.with(|l| l.borrow().is_some())
+}
+
+/// Whether a click ended the direction this press had locked.
+pub(crate) fn spent() -> bool {
+    SPENT.with(Cell::get)
 }
 
 /// Whether `at` is the locked target's place: no later adjustment moves a point off it.
@@ -77,7 +88,9 @@ pub(crate) fn point_at(app: &SolveApp, proj: &Proj, pos: Pos2, find: impl FnOnce
         return Some(at);
     }
     let found = find()?;
-    take(app, &found);
+    if !spent() {
+        take(app, &found);
+    }
     Some(found)
 }
 
@@ -93,6 +106,7 @@ fn held(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<Placed> {
         // A click placed a point: a direction was measured from the one before it. A place stays,
         // without what tied it to that point.
         if matches!(lock.along, Along::Line(_) | Along::Axis(_)) {
+            SPENT.with(|s| s.set(true));
             return None;
         }
         lock.from = from;
@@ -129,9 +143,22 @@ fn held(app: &SolveApp, proj: &Proj, pos: Pos2) -> Option<Placed> {
 /// when it lies there (an end).
 fn on_curve(sk: &Sketch, id: &str, cursor: Vec2) -> Option<Placed> {
     let index = sk.curve_index(id)?;
-    let (_, at) = nearest_on_curve(sk, index, cursor)?;
+    let at = nearest_within(sk, index, cursor)?;
     let own = sk.curves.get(index)?.kind.point_ids().into_iter().filter_map(|p| sk.points.get(p)).find(|p| p.pos.dist(at) <= 1e-6);
     Some(own.map_or_else(|| (at, Some(format!("on:{id}:{},{}", at.x, at.y))), |p| (p.pos, Some(p.id.clone()))))
+}
+
+/// The point of curve `index` nearest `p`. A snap finds its curve near the pointer, so it can
+/// take the point of the curve carried on past its ends; a locked one is often out there, and
+/// stops at the nearer end. A construction line without ends has none to stop at.
+pub(crate) fn nearest_within(sk: &Sketch, index: usize, p: Vec2) -> Option<Vec2> {
+    let (away, at) = nearest_on_curve(sk, index, p)?;
+    if sk.curves.get(index)?.infinite || (p.dist(at) - away).abs() <= 1e-9 {
+        return Some(at);
+    }
+    let shape = sk.shape(index)?;
+    let (start, end) = shape.range();
+    [shape.point(start), shape.point(end)].into_iter().min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)))
 }
 
 /// The locked snap's badges, guides and constraints, as a query that found it leaves them.

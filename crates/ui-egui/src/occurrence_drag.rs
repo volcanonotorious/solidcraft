@@ -264,9 +264,9 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
     }
     if locked
         && let Some(flush) = &d.flush
-        && let Some(normal) = d.snap.as_ref().and_then(|points| points.target_normal(&flush.target))
+        && let Some(plane) = d.snap.as_ref().and_then(|points| points.target_plane(&flush.target))
     {
-        target = target - normal * normal.dot(target - at);
+        target = at + plane.dir_to_world(plane.dir_to_local(target - at));
         let step = move_to(app, &d, at, target);
         if let Some(d) = app.viewport.occurrence_drag.as_mut() {
             d.step = step;

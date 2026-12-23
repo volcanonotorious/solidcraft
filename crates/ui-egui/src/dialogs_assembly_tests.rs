@@ -5141,6 +5141,33 @@ fn a_faces_only_filter_keeps_joint_origins_on_faces() {
     assert_ne!(got.at, middle, "the face's centre, not the edge's middle: {got:?}");
 }
 
+/// Lock Snap Target held on an edge keeps the joint origin on that edge: a click over the other
+/// component still picks it, and without the key the same click picks the other component.
+#[test]
+fn a_held_lock_key_keeps_a_joint_origin_on_its_edge() {
+    let elsewhere = json!({ "world": [40, 10, 10] });
+    for locked in [true, false] {
+        let mut h = joint_picking_component_1();
+        h.step(&json!({ "move": { "world": [10, 0, 10] } })).unwrap();
+        if locked {
+            h.step(&json!({ "key": "F4", "pressed": true })).unwrap();
+        }
+        h.step(&json!({ "move": elsewhere })).unwrap();
+        h.step(&json!({ "click": elsewhere })).unwrap();
+        let d = h.app.dialog.as_ref().unwrap();
+        let picked = d.inputs[0].items.clone();
+        if locked {
+            assert!(matches!(picked.as_slice(), [Sel::Edge { body, .. } | Sel::Vertex { body, .. }] if body == "Body1"), "{picked:?}");
+            assert!(snap_in(&h.app, &d.inputs[0], &picked[0]).unwrap().at.dist(Vec3::new(10.0, 0.0, 10.0)) < 1e-6);
+        } else {
+            assert!(
+                !picked.is_empty() && !matches!(picked.as_slice(), [Sel::Edge { body, .. } | Sel::Vertex { body, .. }] if body == "Body1"),
+                "{picked:?}"
+            );
+        }
+    }
+}
+
 /// A woken point that is not its item's own snap (a straight edge's end) stays a point, and a
 /// face's centre is the face; with no woken item a vertex is a vertex, as before.
 #[test]

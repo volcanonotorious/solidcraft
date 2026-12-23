@@ -122,7 +122,8 @@ kept.
 - On an edge or a face, only that edge or face is picked from. Its own snap points can still be
   chosen, including the corners of a face that something else covers.
 - On a sketch curve, the point slides along the curve. On a direction from a line (parallel,
-  perpendicular, extension, tangent) or a horizontal or vertical one, it slides along that direction.
+  perpendicular, extension, tangent) or a horizontal or vertical one, it slides along that direction
+  until you place the point; press the key again to lock the next one.
 
 It works for joint origins and the other dialogs that pick a point (Move, Align, Measure, a hole's
 place), the 2D and 3D sketch tools, a sketch point being dragged, and a part dragged in Assemble

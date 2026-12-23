@@ -28,6 +28,7 @@
 use solidcraft_engine::geom::prelude::*;
 use std::cell::{Cell, RefCell};
 
+use cad_geom::vec_geom::line_point_distance;
 use cad_values::{Vec2, Vec3};
 use egui::{Pos2, Rect, Shape, Stroke, vec2};
 use serde_json::{Value, json};
@@ -486,7 +487,8 @@ fn edge_point(app: &SolveApp, body: &str, index: usize, (o, d): (Vec3, Vec3)) ->
     let ws = crate::open_meshing::session_world(&app.session);
     let m = ws.body(body)?.mesh();
     let e = m.edges.get(index)?;
-    e.windows(2).map(|w| seg_ray_closest(w[0], w[1], o, d)).min_by(|p, q| (*p - o).cross(d).len().total_cmp(&(*q - o).cross(d).len()))
+    let off = |p: &Vec3| line_point_distance(o, d, *p);
+    e.windows(2).map(|w| seg_ray_closest(w[0], w[1], o, d)).min_by(|p, q| off(p).total_cmp(&off(q)))
 }
 
 /// The 3D point under the cursor and what it snapped to: a drawn 3D point, a model vertex, a

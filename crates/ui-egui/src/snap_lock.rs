@@ -14,7 +14,7 @@
 //! the target.
 //!
 //! The command without the key (from command search, a script) keeps the lock on until it is run
-//! again or the tool, dialog or drag it was used in ends.
+//! again, or the tool, dialog, drag or sketch direction it was used in ends.
 
 use egui::{Key, Pos2};
 
@@ -67,7 +67,8 @@ pub(crate) fn track(app: &mut SolveApp, ctx: &egui::Context) {
     let placing = placing(app);
     let revision = app.session.revision;
     let s = &mut app.viewport.snap_lock;
-    if s.placing && !placing {
+    // The command's lock ends with the tool, and with the click that ends a locked direction.
+    if s.placing && !placing || crate::sketch_tools::snap_lock::spent() {
         s.latched = false;
     }
     (s.key, s.placing) = (key, placing);

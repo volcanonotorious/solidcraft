@@ -142,7 +142,7 @@ pub(crate) fn find_locked(sk: &Sketch, moving: &[(usize, Vec2)]) -> Option<Snap>
     let at = match &snap.target {
         Target::Point(id) => sk.point(sk.resolve_point(id)?)?,
         Target::Mid(_) => snap.at,
-        Target::On(id) => crate::sketch_tools::nearest_on_curve(sk, sk.curve_index(id)?, p)?.1,
+        Target::On(id) => crate::sketch_tools::snap_lock::nearest_within(sk, sk.curve_index(id)?, p)?,
         Target::Tangent { .. } | Target::Align => return None,
     };
     keep(Some(Snap { at, offset: at - p, ..snap }))

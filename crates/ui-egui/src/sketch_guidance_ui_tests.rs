@@ -972,6 +972,27 @@ fn a_held_lock_key_slides_a_sketch_point_along_the_curve_it_is_on() {
     assert!(!crate::sketch_tools::snap_lock::locked());
 }
 
+/// A locked curve ends where it ends: past an arc's end the point is the nearer end, not on the
+/// rest of its circle.
+#[test]
+fn a_locked_arc_stops_at_its_ends() {
+    let mut h = crowded_sketch();
+    // A quarter of the circle of radius 10 about (0, 30), from (10, 30) to (0, 40).
+    h.app.run("sketch.arc.center_point", json!({"center":[0,30],"start":[10,30],"end":[0,40]})).unwrap();
+    h.app.start("sketch.line");
+    h.settle();
+    let on_arc = Vec2::new(0.0, 30.0) + Vec2::from_angle(0.6) * 10.0;
+    let (_, on) = hover_at(&mut h, [on_arc.x, on_arc.y]);
+    assert!(on.as_ref().is_some_and(|a| a.starts_with("on:")), "{on:?}");
+    hold_lock(&mut h, true);
+    for (to, at) in [([12.0, 22.0], [10.0, 30.0]), ([-9.0, 38.0], [0.0, 40.0])] {
+        let (end, _) = hover_at(&mut h, to);
+        assert!(end.dist(Vec2::new(at[0], at[1])) < 1e-6, "{to:?}: {end:?}");
+    }
+    let (between, _) = hover_at(&mut h, [15.0, 45.0]);
+    assert!(between.dist(Vec2::new(0.0, 30.0) + Vec2::new(1.0, 1.0).normalized().unwrap() * 10.0) < 0.2, "{between:?}");
+}
+
 /// Held on a point (an end, a midpoint, a centre) the lock keeps exactly that point, and a click
 /// far from it places it there.
 #[test]
@@ -1039,9 +1060,18 @@ fn a_held_lock_key_keeps_a_lines_direction() {
     assert_eq!(constraints(&h), 0);
     pick(&mut h, to, false);
     assert_eq!(constraints(&h), 1, "the parallel is kept");
-    // The next segment starts at another point: the old direction is not its direction.
-    let (next, _) = hover_at(&mut h, [-5.0, 40.0]);
-    assert!(next.dist(Vec2::new(-5.0, 40.0)) < 1.5, "{next:?}");
+    // The next segment starts at another point: the old direction is not its direction, and the
+    // key takes no other until it is pressed again.
+    for to in [[-5.0, 40.0], [30.0, 25.0]] {
+        let (next, _) = hover_at(&mut h, to);
+        assert!(next.dist(Vec2::new(to[0], to[1])) < 1.5, "{next:?}");
+    }
+    assert!(!crate::sketch_tools::snap_lock::locked());
+    hold_lock(&mut h, false);
+    hover_at(&mut h, [10.0, 0.2]);
+    hold_lock(&mut h, true);
+    let (next, _) = hover_at(&mut h, [12.0, 9.0]);
+    assert!(next.y.abs() < 1e-9, "{next:?}");
 }
 
 /// Without a key to hold, the command keeps the lock on until it is run again, and the tool's end

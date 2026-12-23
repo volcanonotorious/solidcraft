@@ -18,10 +18,9 @@
 //! Align's picks later without the drag changing.
 
 use cad_geom::plane_geom::{FlatOutline, FlushTarget};
-use cad_values::Vec3;
+use cad_values::{Plane, Vec3};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::{Mat, apply_point, mat_inverse};
-use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::snap::{SnapKind, snap_points_from};
 use solidcraft_viewport::point_snap::{SnapPoint, snap_faces, snap_points};
 
@@ -97,10 +96,10 @@ pub struct Points {
 }
 
 impl Points {
-    /// The unit normal of the other parts' flat face `name`.
-    pub(crate) fn target_normal(&self, name: &(String, usize)) -> Option<Vec3> {
+    /// The plane of the other parts' flat face `name`.
+    pub(crate) fn target_plane(&self, name: &(String, usize)) -> Option<Plane> {
         let at = self.target_names.iter().position(|n| n == name)?;
-        self.target_faces.get(at)?.plane.normal().normalized()
+        self.target_faces.get(at).map(|face| face.plane)
     }
 }
 
