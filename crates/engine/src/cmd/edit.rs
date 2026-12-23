@@ -3699,6 +3699,10 @@ fn select_edge_loop(s: &mut Session, p: &Value) -> Result<Value> {
             edges.push(e);
         }
     }
+    // From the edge named: it comes first, so `select.every_nth` counts from it.
+    if let Some(at) = edges.iter().position(|e| *e == edge) {
+        edges.rotate_left(at);
+    }
     drop(state);
     // With `add`, an edge already selected stays as it is, at the point it was picked: it is the
     // same body and edge index, so it is not added again at another point.
@@ -3834,8 +3838,10 @@ fn select_parallel_edges(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, format!("`{name}` has no edge {index}")));
     }
     let line = body.body.edge_line(index).ok_or_else(|| bad(CMD, format!("edge {index} of `{name}` is not straight")))?;
+    // The edge named comes first, so `select.every_nth` counts from it.
     let items: Vec<Sel> =
-        (0..edges)
+        std::iter::once(index)
+            .chain((0..edges).filter(|i| *i != index))
             .filter_map(|i| {
                 let edge = body.body.edge_line(i)?;
                 cad_geom::affine::directions_parallel(edge.direction.into(), line.direction.into(), cad_geom::affine::PARALLEL_ANGLE)

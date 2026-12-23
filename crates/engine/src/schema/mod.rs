@@ -195,6 +195,7 @@ pub mod save_mesh;
 pub mod scan_align;
 pub mod section;
 pub mod select;
+pub mod select_nth;
 pub mod selection;
 pub mod settings;
 pub mod shaft_spline;

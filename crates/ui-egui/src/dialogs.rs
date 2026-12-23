@@ -745,6 +745,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             CellGrid(crate::dialogs_cell_grid::CellGrid),
             /// Rotate Member (`dialogs_rotate_member`).
             RotateMember(crate::dialogs_rotate_member::RotateMember),
+            /// Select Every Nth Item (`dialogs_select_nth`).
+            SelectNth(crate::dialogs_select_nth::SelectNth),
             /// Trim/Extend of frame members (`dialogs_frame`).
             FrameTrim(crate::dialogs_frame::Trim),
             Gusset(crate::dialogs_gusset::Gusset),
@@ -2055,6 +2057,7 @@ impl Dialog {
                     .or_else(|| crate::dialogs_cell_grid::start(app, id))
                     .or_else(|| crate::dialogs_living_hinge::start(app, id))
                     .or_else(|| crate::dialogs_rotate_member::start(app, id))
+                    .or_else(|| crate::dialogs_select_nth::start(app, id))
                     .or_else(|| crate::dialogs_gusset::start(app, id))
                     .or_else(|| crate::dialogs_frame_plate::start(app, id))
                     .or_else(|| crate::dialogs_appearance::start(app, id))
@@ -3105,6 +3108,12 @@ impl Dialog {
         if let Some(faces) = self.shell_faces(s) {
             return faces.to_vec();
         }
+        // Every Nth lights what it would leave selected.
+        if let Kind::SelectNth(k) = &self.kind
+            && let Some(kept) = crate::dialogs_select_nth::kept(k, s, &self.inputs)
+        {
+            return kept.to_vec();
+        }
         // A tool feature's Target Bodies are lit only while that input is the one being picked:
         // lit the rest of the time, the whole target drew blue over the sketch being extruded
         // (owner, 0.67). The preview tints only the material the feature adds.
@@ -3125,6 +3134,9 @@ impl Dialog {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         serde_json::to_string(&self.items()).unwrap_or_default().hash(&mut h);
         self.active.hash(&mut h);
+        if let Kind::SelectNth(k) = &self.kind {
+            serde_json::to_string(&crate::dialogs_select_nth::lit(k)).unwrap_or_default().hash(&mut h);
+        }
         h.finish()
     }
 
@@ -5297,6 +5309,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::CellGrid(_) => "ui.cell_grid_title",
         Kind::LivingHinge(_) => "ui.living_hinge_title",
         Kind::RotateMember(_) => "ui.rotate_member_title",
+        Kind::SelectNth(_) => "cmd.select.every_nth",
         Kind::FrameTrim(_) => "TRIM/EXTEND",
         Kind::Gusset(_) => "ui.gusset_title",
         Kind::FramePlate(_) => "ui.mounting_plate_title",
@@ -12842,6 +12855,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::CellGrid(k) => return crate::dialogs_cell_grid::commands(app, k, &d.inputs, &d.extra),
         Kind::LivingHinge(k) => return crate::dialogs_living_hinge::commands(app, k, &d.inputs, &d.extra),
         Kind::RotateMember(k) => return crate::dialogs_rotate_member::commands(app, k, &d.inputs, &d.extra, d.editing.is_some()),
+        Kind::SelectNth(k) => return crate::dialogs_select_nth::commands(app, k, &d.inputs),
         Kind::FrameTrim(k) => return crate::dialogs_frame::trim_commands(app, k, &d.inputs, &d.extra),
         Kind::Gusset(k) => return crate::dialogs_gusset::commands(app, k, &d.inputs, &d.extra),
         Kind::FramePlate(k) => return crate::dialogs_frame_plate::commands(app, k, &d.inputs, &d.extra),
