@@ -925,8 +925,11 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             copy_frames: _,
             carry,
             leave,
+            operation,
         } => {
+            // Copies that join, cut or intersect read the bodies they change, too.
             no_attachments(f)
+                && operation.is_new_body()
                 && body_features.is_empty()
                 && rotate_about.is_none()
                 && carry.is_empty()

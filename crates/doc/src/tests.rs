@@ -3667,6 +3667,7 @@ fn propagate_copy_appearances_follows_seed_changes_and_preserves_overrides() {
                 copy: true,
                 carry: Vec::new(),
                 leave: Vec::new(),
+                operation: Operation::NewBody,
                 copy_frames: Vec::new(),
             },
             None,
@@ -7318,6 +7319,7 @@ fn capture_position_invalidates_construction_axis_point_move_rotate_about_and_sk
                 copy: false,
                 carry: Vec::new(),
                 leave: Vec::new(),
+                operation: Operation::NewBody,
                 copy_frames: Vec::new(),
             },
             Some("MoveAbout"),
@@ -9561,6 +9563,7 @@ pub(crate) mod copy_lineage {
             copy,
             carry: Vec::new(),
             leave: Vec::new(),
+            operation: Operation::NewBody,
             copy_frames: Vec::new(),
         }
     }

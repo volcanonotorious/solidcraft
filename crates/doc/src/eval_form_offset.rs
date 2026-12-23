@@ -155,6 +155,7 @@ mod tests {
             copy_frames: vec![],
             carry: vec![],
             leave: vec![],
+            operation: crate::Operation::NewBody,
         }
     }
 

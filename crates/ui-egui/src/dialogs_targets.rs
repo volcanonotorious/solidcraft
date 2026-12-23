@@ -34,6 +34,7 @@ pub(crate) fn operation(kind: &Kind) -> Option<usize> {
         | Kind::Sweep { operation, .. }
         | Kind::Primitive { operation, .. }
         | Kind::Pipe { operation, .. }
+        | Kind::Move { operation, .. }
         | Kind::Surface(Surf::Thicken { operation, .. }) => Some(*operation),
         _ => None,
     }
@@ -216,6 +217,14 @@ fn default_targets(s: &Session, d: &Dialog, operation: usize) -> (Vec<String>, [
 pub(crate) fn sync(s: &Session, d: &mut Dialog) {
     let Some(operation) = operation(&d.kind) else { return };
     set_input(&mut d.inputs, &mut d.active, &mut d.extra, operation);
+    // A Move/Copy's copies leave the copied bodies alone at All, and its targets are bodies alone:
+    // solid.move takes no features as targets.
+    if matches!(d.kind, Kind::Move { .. })
+        && let Some(input) = d.inputs.iter_mut().find(|i| i.label == TARGETS)
+    {
+        input.accept = crate::selection::BODIES;
+        input.tip = Some("dialog.move_targets_tip");
+    }
     let Some(at) = d.inputs.iter().position(|i| i.label == TARGETS).filter(|_| changes_bodies(operation)) else {
         // No Target Bodies (New Body): its picks went with it.
         d.auto_targets = AutoTargets::default();

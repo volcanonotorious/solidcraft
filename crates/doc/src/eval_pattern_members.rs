@@ -52,7 +52,7 @@ pub(super) fn source_keys(doc: &Document, vals: &BTreeMap<String, Value>, st: &M
             .into_iter()
             .map(|(body, path)| Some(body_key(&body.name, path.unwrap_or_default())))
             .collect()),
-        FeatureKind::Move { copy: true, .. } | FeatureKind::FrameMember { .. } => {
+        FeatureKind::Move { copy: true, operation: Operation::NewBody, .. } | FeatureKind::FrameMember { .. } => {
             Ok(st.bodies.iter().filter(|body| body.feature == src.id).map(|body| Some(body_key(&body.name, &[]))).collect())
         }
         FeatureKind::Rib { .. } => Ok(vec![None; more::rib_tools(vals, st, src, None)?.len()]),

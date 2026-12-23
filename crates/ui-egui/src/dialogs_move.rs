@@ -47,7 +47,7 @@ pub const OBJECT_BODIES: usize = 1;
 pub fn kind(mode: usize, doc: &solidcraft_engine::doc::Document) -> Kind {
     let z = || crate::length_input::default(doc, "0");
     let a = || "0 deg".to_string();
-    Kind::Move { mode, x: z(), y: z(), z: z(), rx: a(), ry: a(), rz: a(), angle: a() }
+    Kind::Move { mode, x: z(), y: z(), z: z(), rx: a(), ry: a(), rz: a(), angle: a(), operation: 0 }
 }
 
 /// The selection inputs of a move type (what moves first: bodies or components, see [`object`]).
@@ -108,8 +108,17 @@ pub fn type_row(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolBody) {
     }
 }
 
-/// Change the Move Type to `m`, keeping the move made so far.
+/// Change the Move Type to `m`, keeping the move made so far, and what the copies do with other
+/// bodies: the Operation and its Target Bodies.
 fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
+    let kept = operation(d);
+    crate::dialogs::targets::without_input(d, |d| switch_type_picks(app, d, m));
+    if let Kind::Move { operation, .. } = &mut d.kind {
+        *operation = kept;
+    }
+}
+
+fn switch_type_picks(app: &SolveApp, d: &mut Dialog, m: usize) {
     // Free Move without a turn is a translation, as Translate is: its X, Y and Z go on as typed,
     // so a parameter they name still drives the move. Folded into `chain` they would be numbers.
     // Translate to Free Move the same: Free Move's X, Y and Z Distance are the same offset, so
@@ -408,6 +417,57 @@ fn copies(d: &Dialog) -> bool {
     !pasted(d) && d.extra.get("copy").and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// Whether the window offers an Operation (#24379): copies of bodies can join, cut or intersect
+/// other bodies. A body moved in place and a copied component have none.
+fn offers_operation(d: &Dialog) -> bool {
+    matches!(d.kind, Kind::Move { .. }) && copies(d) && !items(d, 0).iter().any(|s| matches!(s, Sel::Occurrence { .. })) && object(d) == OBJECT_BODIES
+}
+
+/// What the copies do with other bodies, as an index into [`crate::dialogs::OPS`].
+fn operation(d: &Dialog) -> usize {
+    match &d.kind {
+        Kind::Move { operation, .. } if offers_operation(d) => *operation,
+        _ => 0,
+    }
+}
+
+/// Back to New Body where the window offers no Operation, so its Target Bodies go with the row
+/// (Create Copy turned off, or components picked).
+pub(crate) fn settle_operation(d: &mut Dialog) {
+    let settled = operation(d);
+    if let Kind::Move { operation, .. } = &mut d.kind {
+        *operation = settled;
+    }
+}
+
+/// The Operation row, under Create Copy.
+pub(crate) fn operation_row(host: &mut impl ToolBody, d: &mut Dialog) {
+    if !offers_operation(d) {
+        return;
+    }
+    if let Kind::Move { operation, .. } = &mut d.kind {
+        crate::op_auto::op_row(host, "mv_op", operation, &mut d.op_auto);
+    }
+}
+
+/// Several To points run one move each, one after another. An Intersect would keep only what every
+/// copy shares, and a copied body that is a target itself would change before its next copy is
+/// made, so both are refused.
+fn check_several_operation(d: &Dialog) -> Result<(), String> {
+    let refused = match operation(d) {
+        0 => return Ok(()),
+        3 => "dialog.move_operation_one_intersect",
+        _ => {
+            let targets = crate::dialogs::targets::input(d).map(|i| i.items.body_names()).unwrap_or_default();
+            if !items(d, 0).body_names().iter().any(|b| targets.contains(b)) {
+                return Ok(());
+            }
+            "dialog.move_operation_copied_target"
+        }
+    };
+    Err(solidcraft_ui_text::tr_by_id(refused).to_string())
+}
+
 /// Whether Move/Copy was opened to place a component just pasted: Create Copy is not offered.
 pub(crate) fn pasted(d: &Dialog) -> bool {
     d.extra.get("pasted").and_then(Value::as_bool).unwrap_or(false)
@@ -528,7 +588,7 @@ fn has_param_ref(v: &Value) -> bool {
 }
 
 fn check_no_inline_defs(d: &Dialog) -> Result<(), String> {
-    let Kind::Move { mode, x, y, z, rx, ry, rz, angle } = &d.kind else { return Ok(()) };
+    let Kind::Move { mode, x, y, z, rx, ry, rz, angle, .. } = &d.kind else { return Ok(()) };
     let fields: &[(&str, &str)] = match *mode {
         FREE => &[("X Distance", x), ("Y Distance", y), ("Z Distance", z), ("X Angle", rx), ("Y Angle", ry), ("Z Angle", rz)],
         TRANSLATE => &[("X Distance", x), ("Y Distance", y), ("Z Distance", z)],
@@ -827,6 +887,7 @@ fn single_joint_world_transform(app: &SolveApp, d: &Dialog, j: &SingleJointConst
 pub fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, String> {
     if several_destinations(d) {
         // One copy at each To point, each moved from From to it; the original stays (#22900).
+        check_several_operation(d)?;
         let mut out = Vec::new();
         for to in items(d, 2) {
             let mut one = d.clone();
@@ -1144,7 +1205,7 @@ fn carried(d: &Dialog, moved: bool, p: Vec3) -> Vec3 {
 /// The value rows after the inputs; true when Enter was pressed in one.
 /// Constrained dimensions are shown disabled with a notice explaining why.
 pub(crate) fn rows(host: &mut impl ToolBody, k: &mut Kind, move_constraint: &MoveConstraint) -> bool {
-    let Kind::Move { mode, x, y, z, rx, ry, rz, angle } = k else { return false };
+    let Kind::Move { mode, x, y, z, rx, ry, rz, angle, .. } = k else { return false };
     if let Some(note) = move_constraint.note() {
         host.show([Field::content("move_constraint", crate::tool_form::Content::Note(note))]);
     }
@@ -1387,6 +1448,9 @@ pub fn params(app: &SolveApp, d: &Dialog) -> Result<Value, String> {
     };
     if d.extra.get("copy").and_then(Value::as_bool).unwrap_or(false) {
         p["copy"] = json!(true);
+        if let Some(op) = crate::dialogs::OPS.get(operation(d)).filter(|op| **op != "new") {
+            p["operation"] = json!(op);
+        }
     } else {
         let keep = keeps_axes(app, d);
         let bodies = names(&p);
@@ -1520,7 +1584,7 @@ fn with_transform(mut p: Value, m: &Mat) -> Value {
 
 /// The current type's own move, from where the earlier types leave the bodies.
 fn step(app: &SolveApp, d: &Dialog) -> Result<Step, String> {
-    let Kind::Move { mode, x, y, z, rx, ry, rz, angle } = &d.kind else { return Err("not a move".into()) };
+    let Kind::Move { mode, x, y, z, rx, ry, rz, angle, .. } = &d.kind else { return Err("not a move".into()) };
     let (bodies, components) = targets(app, d);
     if bodies.is_empty() && components.is_empty() && placements(d).is_empty() && crate::dialogs::sel_feature_ids(items(d, 0)).is_empty() {
         return Err("select bodies first".into());
@@ -2106,6 +2170,7 @@ pub fn for_feature(
         copy,
         carry,
         leave,
+        operation,
         ..
     } = feature
     else {
@@ -2185,6 +2250,9 @@ pub fn for_feature(
             }
             d.extra.insert("origin".into(), json!(origin));
         }
+    }
+    if let Kind::Move { operation: op, .. } = &mut k {
+        *op = crate::dialogs::op_index(operation);
     }
     d.kind = k;
     d.inputs = inputs(mode);
