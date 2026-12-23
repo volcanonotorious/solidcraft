@@ -2,19 +2,21 @@
 //! suppressions) and switching between its rows.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use solidcraft_doc::DEFAULT_MATERIAL;
-use solidcraft_doc::config::{Column, MAX_COLUMNS, RowKey, RuleEffect, RuleTrace};
+use solidcraft_doc::config::{Column, MAX_COLUMNS, RowKey, RuleEffect, RuleTrace, linked_row_cell, linked_row_text};
 use solidcraft_doc::ids::ObjectId;
 
 use super::CommandSpec;
+use super::component_link::rows as linked_rows;
 use crate::params::{bad, bool_, str_, string_list};
 use crate::schema::config::{
     ConfigActivateParams, ConfigActivation, ConfigActivationOutput, ConfigActivationSummary, ConfigColumnParams, ConfigConfigureParams,
     ConfigRebuildAll, ConfigRebuildAllParams, ConfigRowEditParams, ConfigRowParams, ConfigRowReply, ConfigRowSummary, ConfigRuleParams, ConfigTable,
     ConfigTableOutput, ConfigTableParams, ConfigTableReadParams, ConfigTableReply, ConfigTableRow, ConfigTableSummary, ConfigTarget, ConfigUpdate,
-    ConfigUpdateParams, RowProblems, RowReplyKind,
+    ConfigUpdateParams, RowProblems, RowReplyKind, SwitchedLink,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Session};
@@ -37,7 +39,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&CONFIGURE_CONTRACT)
         .output(output_schema_for::<ConfigTableReply>)
         .params(
-        "params?: [parameter names]; features?: [feature names or ids]; joints?: [joint ids or names]; occurrences?: [placement ids]; materials?: [body names]; appearances?: [body names]; folders?: [folder ids or names] (columns to add; with no rows yet, a \"Default\" row takes the current values)",
+        "params?: [parameter names]; features?: [feature names or ids]; joints?: [joint ids or names]; occurrences?: [placement ids]; materials?: [body names]; appearances?: [body names]; folders?: [folder ids or names]; component_configurations?: [linked components, by id or name]; occurrence_configurations?: [placement ids of linked components, each set apart from the component's others] (columns to add; with no rows yet, a \"Default\" row takes the current values)",
     ),
     CommandSpec::new("config.table", "Display Configuration Table", crate::checked!("config.table", show_table))
         .at("SOLID", "CONFIGURE")
@@ -50,13 +52,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("configuration_table")
         .contract(&COLUMN_CONTRACT)
         .output(output_schema_for::<ConfigTableReply>)
-        .params("param? | feature? | joint? | occurrence? (id) | material? | appearance? | folder? (target name or id); delete?: bool"),
+        .params("param? | feature? | joint? | occurrence? (id) | material? | appearance? | folder? | component_configuration? (a linked component: which configuration of its design it shows) (target name or id) | occurrence_configuration? (placement id: the same for one placement, which gets a component of its own when others share it); delete?: bool"),
     CommandSpec::new("config.row", "Configuration Row", crate::checked!("config.row", row))
         .icon("configuration_table")
         .contract(&ROW_EDIT_CONTRACT)
         .output(output_schema_for::<crate::schema::config::ConfigRowOutput>)
         .params(
-        "name (a row's name, or its id from config.table); from? (row to copy, by name or id; default current values); values?: {column key: expression, suppression, material name, appearance name or Look object}; rename?; index? (move the row to this place, 0 = first); delete?: bool; reply?: full (default, the whole table) or short (the row only)"
+        "name (a row's name, or its id from config.table); from? (row to copy, by name or id; default current values); values?: {column key: expression, suppression, material name, appearance name or Look object, linked design's configuration name or id}; rename?; index? (move the row to this place, 0 = first); delete?: bool; reply?: full (default, the whole table) or short (the row only)"
     ),
     CommandSpec::new("config.activate", "Activate Configuration", crate::checked!("config.activate", activate))
         .icon("activate")
@@ -116,8 +118,19 @@ fn folder_id(s: &Session, value: &Value, cmd: &str) -> Result<ObjectId> {
 }
 
 fn column_of(s: &Session, p: &Value, cmd: &str) -> Result<Column> {
-    const TARGETS: &[&str] =
-        &["param", "feature", "joint", "occurrence", "material", "appearance", "component_appearance", "face_appearance", "folder"];
+    const TARGETS: &[&str] = &[
+        "param",
+        "feature",
+        "joint",
+        "occurrence",
+        "material",
+        "appearance",
+        "component_appearance",
+        "component_configuration",
+        "occurrence_configuration",
+        "face_appearance",
+        "folder",
+    ];
     if TARGETS.iter().filter(|k| p.get(**k).is_some()).count() != 1 {
         let named = TARGETS.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>();
         let mut message = format!("give exactly one configuration target: {} or {}", named[..named.len() - 1].join(", "), named[named.len() - 1]);
@@ -135,16 +148,21 @@ fn column_of(s: &Session, p: &Value, cmd: &str) -> Result<Column> {
         }
         return Err(bad(cmd, message));
     }
-    if let Some(value) = p.get("component_appearance") {
+    if p.get("occurrence_configuration").is_some() {
+        // `column` and `configure` give the placement its component before they come here.
+        return Err(bad(cmd, "delete the column by its component: `component_configuration`"));
+    }
+    if let Some((value, linked)) = p.get("component_appearance").map(|v| (v, false)).or_else(|| p.get("component_configuration").map(|v| (v, true))) {
         let key = value
             .as_str()
             .map(str::to_string)
             .or_else(|| value.as_u64().map(|id| id.to_string()))
             .ok_or_else(|| bad(cmd, "component name or ID required"))?;
+        let of = |id: u64| if linked { Column::ComponentConfiguration(id) } else { Column::ComponentAppearance(id) };
         if bool_(p, "delete") == Some(true)
-            && let Some(column) = s.doc.configs.columns.iter().find(|column| matches!(column,Column::ComponentAppearance(id) if id.to_string()==key))
+            && let Some(column) = key.parse().ok().map(of).filter(|column| s.doc.configs.columns.contains(column))
         {
-            return Ok(column.clone());
+            return Ok(column);
         }
         let id = s
             .doc
@@ -153,7 +171,16 @@ fn column_of(s: &Session, p: &Value, cmd: &str) -> Result<Column> {
             .or_else(|| s.doc.occurrences.iter().find(|occurrence| occurrence.name == key).map(|occurrence| occurrence.component))
             .filter(|id| *id != 0)
             .ok_or_else(|| bad(cmd, "no component definition"))?;
-        return Ok(Column::ComponentAppearance(id));
+        if linked && !s.doc.configs.columns.contains(&of(id)) {
+            let name = s.doc.components.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_default();
+            if s.doc.design_link(id).is_none() {
+                return Err(bad(cmd, format!("{name} is not linked to a design")));
+            }
+            if linked_rows::linked_table(s, id).map_err(|e| bad(cmd, e.to_string()))?.rows.is_empty() {
+                return Err(bad(cmd, format!("the design {name} is linked to has no configurations")));
+            }
+        }
+        return Ok(of(id));
     }
     if let Some(value) = p.get("face_appearance") {
         if bool_(p, "delete") == Some(true) {
@@ -259,6 +286,54 @@ fn feature_id(s: &Session, name: &str, cmd: &str) -> Result<u64> {
     }
 }
 
+/// The target of `p` with a placement to set apart (`occurrence_configuration`) given a component
+/// of its own, as that component.
+fn set_apart(s: &mut Session, p: &Value, cmd: &str) -> Result<Option<Value>> {
+    let Some(given) = p.get("occurrence_configuration") else { return Ok(None) };
+    // Several targets, or a column to delete: `column_of` says what is wrong.
+    if bool_(p, "delete") == Some(true) || p.as_object().is_some_and(|p| p.keys().filter(|k| *k != "delete").count() != 1) {
+        return Ok(None);
+    }
+    let occurrence = given.as_u64().ok_or_else(|| bad(cmd, "`occurrence` must be a placement id"))?;
+    let shown = s.doc.occurrences.iter().find(|o| o.id == occurrence).map(|o| o.component);
+    let shown = shown.ok_or_else(|| bad(cmd, format!("no occurrence {occurrence}")))?;
+    // Before the placement is given a component of its own: whether the design can have the column.
+    column_of(s, &json!({ "component_configuration": shown }), cmd)?;
+    let from = s.doc.config_current(&Column::ComponentConfiguration(shown));
+    let index = s.doc.configs.columns.iter().position(|c| *c == Column::ComponentConfiguration(shown));
+    let own = linked_rows::own_component(s, occurrence, cmd)?;
+    // Until its cells are changed, the placement goes on as the column it was under had it.
+    if own != shown
+        && let Some(index) = index
+        && from.is_some()
+        && s.doc.configs.columns.len() < MAX_COLUMNS
+    {
+        let t = &mut s.doc_mut().configs;
+        t.columns.push(Column::ComponentConfiguration(own));
+        for r in &mut t.rows {
+            let r = std::sync::Arc::make_mut(r);
+            let cell = r.cells.get(index).cloned().unwrap_or_default();
+            r.cells.push(cell);
+        }
+    }
+    Ok(Some(json!({ "component_configuration": own })))
+}
+
+/// A column's value in the design now, as a cell keeps it. A linked component's link knows its
+/// configuration by id only: the name to show is read from the linked file, while it can be.
+fn current_cell(s: &Session, c: &Column) -> Option<String> {
+    let cell = s.doc.config_current(c)?;
+    if let Column::ComponentConfiguration(comp) = c
+        && let Ok(Some(row)) = linked_row_cell(&cell)
+        && row.name.is_empty()
+        && let Ok(table) = linked_rows::linked_table(s, *comp)
+        && let Ok(named) = linked_rows::still_there(&table, &row)
+    {
+        return Some(linked_row_text(Some(&named)));
+    }
+    Some(cell)
+}
+
 /// Add a column, filling existing rows with the design's current value.
 fn add_column(s: &mut Session, c: Column, cmd: &str) -> Result<()> {
     if s.doc.configs.columns.iter().any(|existing| {
@@ -269,7 +344,7 @@ fn add_column(s: &mut Session, c: Column, cmd: &str) -> Result<()> {
     if s.doc.configs.columns.len() >= MAX_COLUMNS {
         return Err(bad(cmd, "too many columns"));
     }
-    let cur = s.doc.config_current(&c).unwrap_or_default();
+    let cur = current_cell(s, &c).unwrap_or_default();
     let t = &mut s.doc_mut().configs;
     t.columns.push(c);
     for r in &mut t.rows {
@@ -313,6 +388,8 @@ fn configure(s: &mut Session, p: &Value) -> Result<Value> {
         ("joints", "joint"),
         ("occurrences", "occurrence"),
         ("component_appearances", "component_appearance"),
+        ("component_configurations", "component_configuration"),
+        ("occurrence_configurations", "occurrence_configuration"),
         ("face_appearances", "face_appearance"),
         ("folders", "folder"),
     ] {
@@ -322,13 +399,15 @@ fn configure(s: &mut Session, p: &Value) -> Result<Value> {
                 .filter(|values| values.len() <= MAX_COLUMNS)
                 .ok_or_else(|| bad(cmd, "configuration targets must be a bounded array"))?;
             for value in values {
-                let c = column_of(s, &json!({singular:value}), cmd)?;
+                let target = json!({singular:value});
+                let target = set_apart(s, &target, cmd)?.unwrap_or(target);
+                let c = column_of(s, &target, cmd)?;
                 add_column(s, c, cmd)?;
             }
         }
     }
     if s.doc.configs.rows.is_empty() {
-        let cells = s.doc.configs.columns.iter().map(|c| s.doc.config_current(c).unwrap_or_default()).collect();
+        let cells = s.doc.configs.columns.iter().map(|c| current_cell(s, c).unwrap_or_default()).collect();
         s.doc_mut().add_configuration_row("Default".into(), cells).map_err(|e| bad(cmd, e.to_string()))?;
         s.doc_mut().configs.active = Some("Default".into());
         s.config_baseline = Some((s.document_id.clone(), s.doc.clone()));
@@ -383,7 +462,16 @@ fn table(s: &Session, cmd: &str) -> Result<ConfigTable> {
         .map(|r| ConfigTableRow {
             id: r.id,
             name: r.name.clone(),
-            values: keys.iter().cloned().zip(r.cells.iter().cloned()).collect(),
+            values: keys
+                .iter()
+                .cloned()
+                .zip(t.columns.iter().zip(&r.cells).map(|(column, cell)| match column {
+                    Column::ComponentConfiguration(_) => {
+                        linked_row_cell(cell).map_or_else(|_| cell.clone(), |row| row.map_or_else(String::new, |r| r.shown()))
+                    }
+                    _ => cell.clone(),
+                }))
+                .collect(),
             // The active row's as the design builds now, while the design is the row's.
             problems: if matches && t.active.as_deref() == Some(r.name.as_str()) {
                 problems_now(s)
@@ -408,6 +496,12 @@ fn table(s: &Session, cmd: &str) -> Result<ConfigTable> {
                 }
                 Column::ComponentAppearance(id) => {
                     format!("Component: {}", s.doc.components.iter().find(|c| c.id == *id).map(|c| c.name.clone()).unwrap_or_else(|| id.to_string()))
+                }
+                Column::ComponentConfiguration(id) => {
+                    format!(
+                        "Configuration: {}",
+                        s.doc.components.iter().find(|c| c.id == *id).map(|c| c.name.clone()).unwrap_or_else(|| id.to_string())
+                    )
                 }
                 Column::FaceAppearance(target) => {
                     format!(
@@ -440,7 +534,8 @@ fn table(s: &Session, cmd: &str) -> Result<ConfigTable> {
 
 fn column(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "config.column";
-    let c = column_of(s, p, cmd)?;
+    let apart = set_apart(s, p, cmd)?;
+    let c = column_of(s, apart.as_ref().unwrap_or(p), cmd)?;
     if bool_(p, "delete").unwrap_or(false) {
         let t = &mut s.doc_mut().configs;
         let i = t.columns.iter().position(|x| *x == c).ok_or_else(|| bad(cmd, "not a column of the table"))?;
@@ -533,7 +628,7 @@ fn row(s: &mut Session, p: &Value) -> Result<Value> {
     let mut cells: Vec<String> = match (idx, from) {
         (_, Some(f)) => s.doc.configs.row(f).map(|r| r.cells.clone()).ok_or_else(|| bad(cmd, format!("no row `{f}`")))?,
         (Some(i), None) => s.doc.configs.rows.get(i).map(|r| r.cells.clone()).unwrap_or_default(),
-        (None, None) => s.doc.configs.columns.iter().map(|c| s.doc.config_current(c).unwrap_or_default()).collect(),
+        (None, None) => s.doc.configs.columns.iter().map(|c| current_cell(s, c).unwrap_or_default()).collect(),
     };
     if let Some(vals) = p.get("values") {
         let vals = vals.as_object().ok_or_else(|| bad(cmd, "`values` must map columns to values"))?;
@@ -574,6 +669,7 @@ fn row(s: &mut Session, p: &Value) -> Result<Value> {
                         | Column::Material(_)
                         | Column::Appearance(_)
                         | Column::ComponentAppearance(_)
+                        | Column::ComponentConfiguration(_)
                         | Column::FaceAppearance(_) => false,
                     })
                 })
@@ -587,6 +683,17 @@ fn row(s: &mut Session, p: &Value) -> Result<Value> {
                         Some(look) => serde_json::to_string(&look).map_err(|e| bad(cmd, e.to_string()))?,
                         None => String::new(),
                     };
+                }
+                // Empty text is the linked design's saved state, as the table shows it.
+                Some(Column::ComponentConfiguration(_)) if text.is_empty() => {}
+                Some(Column::ComponentConfiguration(comp)) => {
+                    let table = linked_rows::linked_table(s, *comp).map_err(|e| bad(cmd, e.to_string()))?;
+                    let picked = RowKey::read(v).and_then(|key| linked_rows::pick(&table, key));
+                    let picked = picked.ok_or_else(|| {
+                        let rows = table.rows.iter().take(20).map(|r| format!("`{}`", r.name)).collect::<Vec<_>>().join(", ");
+                        bad(cmd, format!("{}: its design has no configuration `{text}` (it has {rows})", linked_rows::component_name(s, *comp)))
+                    })?;
+                    text = linked_row_text(Some(&picked));
                 }
                 _ => {}
             }
@@ -874,11 +981,19 @@ fn remember(s: &mut Session, id: u64, problems: RowProblems) {
 fn rebuild_all(s: &mut Session, _p: &Value) -> Result<Value> {
     let cmd = "config.rebuild_all";
     let ids: Vec<u64> = s.doc.configs.rows.iter().map(|r| r.id).collect();
+    let mut tables = BTreeMap::new();
     for id in ids {
-        let mut trial = s.scratch();
-        let built = match activation(&mut trial, &json!({"row": id}), Failures::Report) {
-            Ok(_) => problems_now(&trial),
-            Err(e) => RowProblems { failures: vec![e.to_string()], ..RowProblems::default() },
+        // Also for the active row, which builds from the bodies the links hold: a linked file or
+        // configuration that is gone stops the switch back to it.
+        let missing = linked_rows::row_problems(s, id, &mut tables);
+        let built = if missing.is_empty() {
+            let mut trial = s.scratch();
+            match activation(&mut trial, &json!({"row": id}), Failures::Report) {
+                Ok(_) => problems_now(&trial),
+                Err(e) => RowProblems { failures: vec![e.to_string()], ..RowProblems::default() },
+            }
+        } else {
+            RowProblems { failures: missing, ..RowProblems::default() }
         };
         remember(s, id, built);
     }
@@ -928,6 +1043,7 @@ fn activate(s: &mut Session, p: &Value) -> Result<Value> {
             created_bodies,
             changed_bodies,
             removed_bodies,
+            switched_links: out.switched_links,
             param_warnings: Vec::new(),
         },
     )
@@ -1001,6 +1117,10 @@ fn activation(s: &mut Session, p: &Value, failures: Failures) -> Result<ConfigAc
     };
     let solved = s.solved_sketches();
     s.doc = trial.doc;
+    if !put.switched_links.is_empty() {
+        // A linked design hides bodies of its own, which the link brings hidden.
+        s.visibility = trial.visibility;
+    }
     let offered = s.model.primed_count();
     for m in &built {
         s.model.prime_also(m);
@@ -1024,7 +1144,16 @@ fn activation(s: &mut Session, p: &Value, failures: Failures) -> Result<ConfigAc
         remember(s, id, problems_now(s));
     }
     let trace = put.trace.iter().map(|t| serde_json::to_value(t).map_err(|e| bad(cmd, e.to_string()))).collect::<Result<Vec<_>>>()?;
-    Ok(ConfigActivation { table: table(s, cmd)?, errors, trace, styles, preview: None, parameters: None, param_warnings: Vec::new() })
+    Ok(ConfigActivation {
+        table: table(s, cmd)?,
+        errors,
+        trace,
+        styles,
+        switched_links: put.switched_links,
+        preview: None,
+        parameters: None,
+        param_warnings: Vec::new(),
+    })
 }
 
 /// A row of the configuration table put on a session ([`put_row`]).
@@ -1033,6 +1162,8 @@ pub(crate) struct PutRow {
     pub(crate) trace: Vec<RuleTrace>,
     /// Each feature that fails now with an error it didn't have before, as `name: error`.
     pub(crate) new_errors: Vec<String>,
+    /// The linked components it showed in another configuration of their design.
+    pub(crate) switched_links: Vec<SwitchedLink>,
 }
 
 /// Puts row `key` of `s`'s configuration table on `s`, as activating it does (#13048): its values set
@@ -1048,7 +1179,20 @@ pub(crate) fn put_row(s: &mut Session, key: RowKey<'_>, cmd: &str, failures: Fai
     let solved_before = s.solved_sketches();
     let before_doc = s.doc.clone();
     let before_state = s.model.state();
-    let trace = s.doc_mut().apply_configuration_with_trace(key).map_err(|e| bad(cmd, e.to_string()))?;
+    // The linked components first, on the design as it builds now, as Relink Source reads joints
+    // and names from it; a design with none to change reads no file here.
+    let put = linked_rows::switch(s, key, cmd)
+        .and_then(|links| Ok((links, s.doc_mut().apply_configuration_with_trace(key).map_err(|e| bad(cmd, e.to_string()))?)));
+    let (switched_links, trace) = match put {
+        Ok(put) => put,
+        Err(e) => {
+            if !Arc::ptr_eq(&s.doc, &before_doc) {
+                s.doc = before_doc;
+                s.refresh();
+            }
+            return Err(e);
+        }
+    };
     let joint_solution = s.settle_value_edit_as(&solved_before, failures.unsolvable())?;
     if let Some(sol) = joint_solution
         && (!sol.errors.is_empty() || !sol.conflicts.is_empty())
@@ -1090,7 +1234,7 @@ pub(crate) fn put_row(s: &mut Session, key: RowKey<'_>, cmd: &str, failures: Fai
             (failing.get(&r.id) != Some(&error)).then(|| format!("{}: {error}", r.name))
         })
         .collect();
-    Ok(PutRow { trace, new_errors })
+    Ok(PutRow { trace, new_errors, switched_links })
 }
 
 /// Take the design's current values into a row (T-686): each cell becomes
@@ -1119,7 +1263,7 @@ fn update_from_design(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // A column whose target is gone keeps its cell; activating the row reports it.
     let mut cells: Vec<String> =
-        t.columns.iter().zip(&row.cells).map(|(column, cell)| s.doc.config_current(column).unwrap_or_else(|| cell.clone())).collect();
+        t.columns.iter().zip(&row.cells).map(|(column, cell)| current_cell(s, column).unwrap_or_else(|| cell.clone())).collect();
     let mut driven_by_rule = Vec::new();
     if !t.rules.is_empty() {
         let mut trial = (*s.doc).clone();
@@ -3901,5 +4045,241 @@ mod tests {
         let back = run(&mut s, "config.activate", json!({"row": "Default"}));
         assert_eq!(s.doc.text_params, before);
         assert_eq!(back["matches"], true, "{back}");
+    }
+
+    /// A bolt 10 × 10 mm and `L` long, saved with rows for L = 20 (Short, active), 30 (Medium) and
+    /// 50 (Long).
+    fn save_bolt(path: &std::path::Path) -> Session {
+        let mut bolt = Session::default();
+        run(&mut bolt, "parameters.add", json!({"name":"L","expression":"20 mm"}));
+        run(&mut bolt, "solid.box", json!({"length":10,"width":10,"height":"L","body_name":"Shank"}));
+        run(&mut bolt, "config.configure", json!({"params":["L"]}));
+        run(&mut bolt, "config.row", json!({"name":"Default","rename":"Short"}));
+        run(&mut bolt, "config.row", json!({"name":"Medium","values":{"L":"30 mm"}}));
+        run(&mut bolt, "config.row", json!({"name":"Long","values":{"L":"50 mm"}}));
+        run(&mut bolt, "file.save", json!({"path":path}));
+        bolt
+    }
+
+    /// An assembly at `asm.sc` of the bolt of [`save_bolt`] placed at x = 0 and x = 40, both by the
+    /// rows Default (the bolt's saved state) and Big (Long). The bolt's component and placements.
+    fn two_bolts(dir: &std::path::Path) -> (Session, u64, [u64; 2]) {
+        save_bolt(&dir.join("bolt.sc"));
+        let mut s = Session::default();
+        let bolt = run(&mut s, "component.insert_design", json!({"path":dir.join("bolt.sc"),"name":"Bolt"}))["component"].as_u64().unwrap();
+        let first = s.doc.occurrence_of(bolt).unwrap().id;
+        let second = run(&mut s, "occurrence.copy", json!({"component":bolt,"translate":[40,0,0]}))["occurrence"].as_u64().unwrap();
+        run(&mut s, "config.configure", json!({"component_configurations":["Bolt"]}));
+        run(&mut s, "config.row", json!({"name":"Big","values":{format!("component_configuration:{bolt}"):"Long"}}));
+        run(&mut s, "file.save", json!({"path":dir.join("asm.sc")}));
+        (s, bolt, [first, second])
+    }
+
+    /// Where the design shows each body: its component's name, and its box in whole millimetres.
+    fn shown_boxes(s: &Session) -> Vec<(String, [i64; 6])> {
+        let mut out: Vec<_> = s
+            .world_state()
+            .unwrap()
+            .bodies
+            .iter()
+            .map(|b| {
+                let cad_geom::Aabb3 { min: low, max: high } = b.body.exact_bounds().unwrap();
+                let name = s.doc.components.iter().find(|c| c.id == b.component).map(|c| c.name.clone()).unwrap_or_default();
+                (name, [low.x, low.y, low.z, high.x, high.y, high.z].map(|v| v.round() as i64))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// #22155: a row of an assembly says which configuration of its own design a linked part shows,
+    /// in every placement. The placements, their ids and the joints on them stay; undo, redo and a
+    /// reopened file show the same.
+    #[test]
+    fn a_row_switches_the_configuration_of_a_linked_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, bolt, placed) = two_bolts(dir.path());
+        let key = format!("component_configuration:{bolt}");
+        let origin = |occurrence: u64| json!({"occurrence":occurrence,"point":[0,0,0],"z":[0,0,1]});
+        run(&mut s, "occurrence.ground", json!({"occurrence":placed[0],"grounded":true}));
+        run(&mut s, "joint.create", json!({"type":"slider","name":"Lift","flip":true,"a":origin(placed[0]),"b":origin(placed[1])}));
+        let (occurrences, joints) = (s.doc.occurrences.clone(), s.doc.assembly.joints.clone());
+        let before = shown_boxes(&s);
+        let table = run(&mut s, "config.table", json!({}));
+        assert_eq!((&table["columns"], &table["matches"]), (&json!([key]), &json!(true)));
+        assert_eq!(table["rows"][0]["values"][&key], "", "the saved state");
+        assert_eq!(table["rows"][1]["values"][&key], "Long", "the row by its name");
+
+        let done = run(&mut s, "config.activate", json!({"row":"Big"}));
+        assert_eq!(done["matches"], true, "{done}");
+        let switched = &done["switched_links"][0];
+        assert_eq!((&switched["component"], &switched["name"], &switched["configuration"]), (&json!(bolt), &json!("Bolt"), &json!("Long")), "{done}");
+        assert!((volume(&mut s) - 2.0 * 5000.0).abs() < 1e-6);
+        assert_eq!((&s.doc.occurrences, &s.doc.assembly.joints), (&occurrences, &joints));
+        // The same row again reads no file and switches nothing.
+        let again = run(&mut s, "config.activate", json!({"row":"Big"}));
+        assert_eq!(again.get("switched_links"), None, "{again}");
+
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(shown_boxes(&s), before);
+        assert_eq!(s.doc.configs.active.as_deref(), Some("Default"));
+        run(&mut s, "edit.redo", json!({}));
+        assert!((volume(&mut s) - 2.0 * 5000.0).abs() < 1e-6);
+        let shown = shown_boxes(&s);
+
+        run(&mut s, "file.save", json!({"path":dir.path().join("asm.sc")}));
+        let mut back = Session::default();
+        run(&mut back, "doc.open", json!({"path":dir.path().join("asm.sc")}));
+        assert_eq!(back.doc.configs, s.doc.configs);
+        assert!(back.doc.configuration_matches());
+        assert_eq!(shown_boxes(&back), shown);
+        run(&mut back, "config.activate", json!({"row":"Default"}));
+        assert_eq!(shown_boxes(&back), before);
+    }
+
+    /// Rows are picked by name, by id or by nothing (the saved state), and one the part's design
+    /// hasn't got is refused with the part named, the table unchanged.
+    #[test]
+    fn a_linked_part_cell_takes_only_rows_of_its_design() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, bolt, _) = two_bolts(dir.path());
+        let key = format!("component_configuration:{bolt}");
+        let (before, undo) = (s.doc.clone(), s.undo.len());
+        let refused = s.execute("config.row", &json!({"name":"Big","values":{&key:"Huge"}})).unwrap_err().to_string();
+        assert!(refused.contains("Bolt") && refused.contains("Huge"), "{refused}");
+        assert_eq!((&s.doc, s.undo.len()), (&before, undo));
+        let mut part = Session::default();
+        run(&mut part, "doc.open", json!({"path":dir.path().join("bolt.sc")}));
+        let medium = part.doc.configs.rows[1].id;
+        for (given, shown) in [(json!(medium), "Medium"), (json!("Short"), "Short"), (json!(""), "")] {
+            let table = run(&mut s, "config.row", json!({"name":"Big","values":{&key:given}}));
+            assert_eq!(table["rows"][1]["values"][&key], shown, "{given}");
+        }
+        // A part that is not linked has no configurations of its own to pick.
+        run(&mut s, "component.create", json!({"name":"Own","activate":false}));
+        let refused = s.execute("config.column", &json!({"component_configuration":"Own"})).unwrap_err().to_string();
+        assert!(refused.contains("not linked"), "{refused}");
+        // Undoing the link's removal brings the column back; Break Link itself drops it.
+        let broken = run(&mut s, "component.break_link", json!({"component":bolt}));
+        assert!(broken["warnings"].to_string().contains("column"), "{broken}");
+        assert!(s.doc.configs.columns.is_empty());
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc.configs.columns, [super::Column::ComponentConfiguration(bolt)]);
+    }
+
+    /// Renaming the part's row keeps the choice. Deleting it, or losing the file, refuses the
+    /// switch with the part named and changes nothing; Rebuild All finds both beforehand.
+    #[test]
+    fn a_row_whose_linked_configuration_is_gone_is_not_activated() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, bolt, _) = two_bolts(dir.path());
+        let file = dir.path().join("bolt.sc");
+        let mut part = Session::default();
+        run(&mut part, "doc.open", json!({"path":file}));
+        run(&mut part, "config.row", json!({"name":"Long","rename":"M6x50"}));
+        run(&mut part, "file.save", json!({"path":file}));
+        let done = run(&mut s, "config.activate", json!({"row":"Big"}));
+        assert_eq!(done["switched_links"][0]["configuration"], "M6x50", "{done}");
+        assert!((volume(&mut s) - 2.0 * 5000.0).abs() < 1e-6);
+        run(&mut s, "config.activate", json!({"row":"Default"}));
+
+        // A row made again under the old name is another row.
+        run(&mut part, "config.row", json!({"name":"M6x50","delete":true}));
+        run(&mut part, "config.row", json!({"name":"Long","values":{"L":"70 mm"}}));
+        run(&mut part, "file.save", json!({"path":file}));
+        let refuses = |s: &mut Session, why: &str| {
+            let (before, undo, boxes) = (s.doc.clone(), s.undo.len(), shown_boxes(s));
+            for id in ["config.preview", "config.activate"] {
+                let refused = s.execute(id, &json!({"row":"Big"})).unwrap_err().to_string();
+                assert!(refused.contains("Bolt") && refused.contains(why), "{id}: {refused}");
+            }
+            assert_eq!((&s.doc, s.undo.len(), &shown_boxes(s)), (&before, undo, &boxes));
+            let checked = run(s, "config.rebuild_all", json!({}));
+            assert_eq!(checked["failed"], 1, "{checked}");
+            assert!(checked["rows"][1]["failures"][0].as_str().unwrap().starts_with("Bolt: "), "{checked}");
+            assert_eq!(&s.doc, &before);
+        };
+        refuses(&mut s, "configuration `Long`");
+        std::fs::remove_file(&file).unwrap();
+        refuses(&mut s, "bolt.sc");
+        // Picking another row once the file is back repairs it.
+        save_bolt(&file);
+        run(&mut s, "config.row", json!({"name":"Big","values":{format!("component_configuration:{bolt}"):"Medium"}}));
+        run(&mut s, "config.activate", json!({"row":"Big"}));
+        assert!((volume(&mut s) - 2.0 * 3000.0).abs() < 1e-6);
+    }
+
+    /// One placement set apart: it has a component of its own, in its place with its joint, and
+    /// rows set the two apart. Rows switched in any order show what a fresh open of the file
+    /// switched to that row alone shows.
+    #[test]
+    fn placements_set_apart_switch_in_any_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, bolt, placed) = two_bolts(dir.path());
+        let origin = |occurrence: u64| json!({"occurrence":occurrence,"point":[0,0,0],"z":[0,0,1]});
+        run(&mut s, "occurrence.ground", json!({"occurrence":placed[0],"grounded":true}));
+        run(&mut s, "joint.create", json!({"type":"slider","name":"Lift","flip":true,"a":origin(placed[0]),"b":origin(placed[1])}));
+        let before = shown_boxes(&s);
+        let named: Vec<_> = s.doc.occurrences.iter().map(|o| (o.id, o.name.clone(), o.transform)).collect();
+        run(&mut s, "config.column", json!({"occurrence_configuration":placed[1]}));
+        let own = s.doc.occurrences.iter().find(|o| o.id == placed[1]).unwrap().component;
+        assert_ne!(own, bolt);
+        assert_eq!(s.doc.configs.columns, [super::Column::ComponentConfiguration(bolt), super::Column::ComponentConfiguration(own)]);
+        assert_eq!(s.doc.assembly.joints.len(), 1);
+        assert_eq!(shown_boxes(&s), before, "nothing moved or changed");
+        let now: Vec<_> = s.doc.occurrences.iter().map(|o| (o.id, o.name.clone(), o.transform)).collect();
+        assert_eq!(now, named, "each placement keeps its id, name and place");
+        let (a, b) = (format!("component_configuration:{bolt}"), format!("component_configuration:{own}"));
+        // The rows there were keep what they showed at both placements.
+        run(&mut s, "config.activate", json!({"row":"Big"}));
+        assert!((volume(&mut s) - 2.0 * 5000.0).abs() < 1e-6);
+        let rows =
+            [("Default", "", "", 4000.0), ("Big", "Long", "Long", 10000.0), ("Mixed", "Short", "Long", 7000.0), ("Other", "Long", "Medium", 8000.0)];
+        for (name, first, second, _) in &rows[2..] {
+            run(&mut s, "config.row", json!({"name":name,"values":{&a:first,&b:second}}));
+        }
+        let file = dir.path().join("asm.sc");
+        run(&mut s, "file.save", json!({"path":file}));
+        let fresh: Vec<_> = rows
+            .iter()
+            .map(|(name, _, _, total)| {
+                let mut alone = Session::default();
+                run(&mut alone, "doc.open", json!({"path":file}));
+                run(&mut alone, "config.activate", json!({"row":name}));
+                assert!((volume(&mut alone) - total).abs() < 1e-6, "{name}");
+                (shown_boxes(&alone), alone.doc.occurrences.clone(), alone.doc.assembly.joints.clone())
+            })
+            .collect();
+        // A fixed pseudo-random order (a linear congruential generator), so a failure repeats.
+        let mut seed = 22155u32;
+        for step in 0..16 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let pick = (seed >> 16) as usize % rows.len();
+            run(&mut s, "config.activate", json!({"row":rows[pick].0}));
+            let now = (shown_boxes(&s), s.doc.occurrences.clone(), s.doc.assembly.joints.clone());
+            assert_eq!(now, fresh[pick], "step {step}: {}", rows[pick].0);
+        }
+    }
+
+    /// A subassembly whose own rows switch its bolts, switched by the machine it is in.
+    #[test]
+    fn a_row_switches_the_linked_parts_inside_a_subassembly() {
+        let dir = tempfile::tempdir().unwrap();
+        two_bolts(dir.path());
+        for structure in [false, true] {
+            let mut s = Session::default();
+            let unit =
+                run(&mut s, "component.insert_design", json!({"path":dir.path().join("asm.sc"),"name":"Unit","structure":structure}))["component"]
+                    .as_u64()
+                    .unwrap();
+            assert!((volume(&mut s) - 2.0 * 2000.0).abs() < 1e-6);
+            run(&mut s, "config.configure", json!({"component_configurations":[unit]}));
+            run(&mut s, "config.row", json!({"name":"Heavy","values":{format!("component_configuration:{unit}"):"Big"}}));
+            let done = run(&mut s, "config.activate", json!({"row":"Heavy"}));
+            assert_eq!(done["errors"], json!([]), "{done}");
+            assert!((volume(&mut s) - 2.0 * 5000.0).abs() < 1e-6, "structure {structure}");
+            run(&mut s, "config.activate", json!({"row":"Default"}));
+            assert!((volume(&mut s) - 2.0 * 2000.0).abs() < 1e-6, "structure {structure}");
+        }
     }
 }

@@ -29,6 +29,8 @@ pub struct Editor {
     /// After Update: the changes the table has no column for (`config.update_from_design`'s
     /// `not_captured`), at the design revision the update made.
     pub(super) not_captured: Option<(u64, Vec<String>)>,
+    /// The configurations each linked component in the table can show.
+    pub(super) linked_rows: super::configuration_links_ui::LinkedRows,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for Editor {
             column_filter: String::new(),
             column_menu_open: false,
             not_captured: None,
+            linked_rows: Default::default(),
         }
     }
 }

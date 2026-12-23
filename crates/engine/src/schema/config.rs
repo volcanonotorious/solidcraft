@@ -110,8 +110,8 @@ fn row<'de, D: Deserializer<'de>>(d: D) -> Result<RowRef, D::Error> {
     RowRef::read(&Value::deserialize(d)?).ok_or_else(|| D::Error::custom(whole("`row` is required")))
 }
 
-/// Add columns to the configuration table: parameters, feature, occurrence and joint suppressions, and bodies' and
-/// components' materials and looks, each filled in every row with the design's current value. A
+/// Add columns to the configuration table: parameters, feature, occurrence and joint suppressions, bodies' and
+/// components' materials and looks, and linked components' configurations, each filled in every row with the design's current value. A
 /// column the table has is left as it is. With no rows yet, a "Default" row takes the current
 /// values and becomes the active row. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -144,6 +144,17 @@ pub struct ConfigConfigureParams {
     #[serde(default, deserialize_with = "component_keys", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "component_keys_schema")]
     pub component_appearances: Option<Vec<ComponentKey>>,
+    /// Linked components whose configuration to configure: each a component's name or id, or an
+    /// occurrence's name (its component). At most 500.
+    #[serde(default, deserialize_with = "component_keys", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "component_keys_schema")]
+    pub component_configurations: Option<Vec<ComponentKey>>,
+    /// Occurrences of linked components whose configuration to configure apart from the
+    /// component's other occurrences, by placement id, each as `occurrence_configuration` is for
+    /// `config.column`. At most 500.
+    #[serde(default, deserialize_with = "occurrence_ids", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<u64>", length(max = 500))]
+    pub occurrence_configurations: Option<Vec<u64>>,
     /// Faces whose look to configure, each picked as `face_appearance` is for `config.column`
     /// (not by a column key). At most 500.
     #[serde(default, deserialize_with = "face_picks", skip_serializing_if = "Option::is_none")]
@@ -156,7 +167,8 @@ pub struct ConfigConfigureParams {
 }
 
 /// Add a column to the configuration table, or delete one: give exactly one of `param`,
-/// `feature`, `joint`, `occurrence`, `material`, `appearance`, `component_appearance`, `face_appearance` and `folder`.
+/// `feature`, `joint`, `occurrence`, `material`, `appearance`, `component_appearance`, `component_configuration`,
+/// `occurrence_configuration`, `face_appearance` and `folder`.
 /// An added column is filled in every row with the design's current value; the rows are checked
 /// against the table's rules afterwards. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -190,6 +202,17 @@ pub struct ConfigColumnParams {
     #[serde(default, deserialize_with = "some_component_key", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ComponentKey")]
     pub component_appearance: Option<ComponentKey>,
+    /// A component linked to a design with configurations, by name or id, or an occurrence by name
+    /// (its component): which of that design's configurations all its occurrences show in each row.
+    #[serde(default, deserialize_with = "some_component_key", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ComponentKey")]
+    pub component_configuration: Option<ComponentKey>,
+    /// One occurrence of such a component, by placement id, to set apart from the others: it gets
+    /// a component of its own, linked to the same design, when others share the one it shows, and
+    /// the column is that component's `component_configuration` (which also deletes it).
+    #[serde(default, deserialize_with = "some_occurrence_id", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    pub occurrence_configuration: Option<u64>,
     #[serde(default, deserialize_with = "face_column", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "face_column_schema")]
     pub face_appearance: Option<Value>,
@@ -621,10 +644,22 @@ fn target_name<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Err
 /// `config.column` takes exactly one target, as the handler counts them. (A target given as
 /// `null` counts, and its reader refuses it.)
 fn exactly_one_target(schema: &mut Schema) {
-    let one: Vec<Value> = ["param", "feature", "joint", "occurrence", "material", "appearance", "component_appearance", "face_appearance", "folder"]
-        .iter()
-        .map(|key| serde_json::json!({"required": [key]}))
-        .collect();
+    let one: Vec<Value> = [
+        "param",
+        "feature",
+        "joint",
+        "occurrence",
+        "material",
+        "appearance",
+        "component_appearance",
+        "component_configuration",
+        "occurrence_configuration",
+        "face_appearance",
+        "folder",
+    ]
+    .iter()
+    .map(|key| serde_json::json!({"required": [key]}))
+    .collect();
     schema.insert("oneOf".into(), Value::Array(one));
 }
 
@@ -705,7 +740,7 @@ fn row_values<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Map<String, Valu
 
 fn row_values_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
-        "description": "Cells to set, by column key as `config.table` lists it (`param:W`, `suppress:Block`, `suppress_joint:Angle1`, `suppress_occurrence:42`, `material:Body1`…), or by a parameter's, suppressed feature's, or suppressed joint's name. A cell is an expression for a parameter, true or false (suppressed) for a feature, occurrence or joint, a material's name for a material column, and a look's name or a look object for a look column; at most 4096 bytes. Each key must be a column the table has.",
+        "description": "Cells to set, by column key as `config.table` lists it (`param:W`, `suppress:Block`, `suppress_joint:Angle1`, `suppress_occurrence:42`, `material:Body1`, `component_configuration:7`…), or by a parameter's, suppressed feature's, or suppressed joint's name. A cell is an expression for a parameter, true or false (suppressed) for a feature, occurrence or joint, a material's name for a material column, a look's name or a look object for a look column, and for a linked component's configuration the name (text) or id (a number) of a row of its design, or empty text for that design's saved state; at most 4096 bytes. Each key must be a column the table has.",
         "type": "object",
         "additionalProperties": {"type": ["string", "boolean", "number", "object"]}
     })
@@ -806,8 +841,8 @@ fn rule_index<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> 
 /// returns it after the switch.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ConfigTable {
-    /// Each column's key: `param:<name>`, `suppress:<feature>`, `suppress_joint:<joint>`, `suppress_occurrence:<id>`, or a
-    /// material or appearance column's.
+    /// Each column's key: `param:<name>`, `suppress:<feature>`, `suppress_joint:<joint>`, `suppress_occurrence:<id>`,
+    /// `component_configuration:<component id>`, or a material or appearance column's.
     pub columns: Vec<String>,
     /// Each column: its key, a label to show, and what it drives.
     pub targets: Vec<ConfigTarget>,
@@ -841,7 +876,8 @@ pub struct ConfigTableRow {
     /// Its fixed id: a rename keeps it.
     pub id: u64,
     pub name: String,
-    /// Its cell for each column, by column key.
+    /// Its cell for each column, by column key. For a linked component's configuration, the name
+    /// of the row as it was picked, or empty for its design's saved state.
     pub values: BTreeMap<String, String>,
     /// What went wrong the last time it was built in this session.
     #[serde(flatten)]
@@ -981,6 +1017,9 @@ pub struct ConfigActivationSummary {
     /// Existing solids whose exact geometry or topology differs, and mesh bodies whose held shape was replaced.
     pub changed_bodies: Vec<String>,
     pub removed_bodies: Vec<String>,
+    /// The linked components the switch showed in another configuration of their design.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switched_links: Vec<SwitchedLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
 }
@@ -1006,6 +1045,18 @@ pub struct ConfigUpdate {
     pub param_warnings: Vec<String>,
 }
 
+/// A linked component a row showed in another configuration of its design.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SwitchedLink {
+    pub component: u64,
+    pub name: String,
+    /// The configuration it shows now, or `null` for its design's saved state.
+    pub configuration: Option<String>,
+    /// What changing it left to check, as `component.relink` says it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
 /// What `config.activate` and `config.preview` return: the table after the switch, and what the
 /// switch did.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1019,6 +1070,9 @@ pub struct ConfigActivation {
     pub trace: Vec<Value>,
     /// Each style column's state after the switch.
     pub styles: Vec<Value>,
+    /// The linked components the switch showed in another configuration of their design.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switched_links: Vec<SwitchedLink>,
     /// For `config.preview`: always true. The design and its history are unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<bool>,

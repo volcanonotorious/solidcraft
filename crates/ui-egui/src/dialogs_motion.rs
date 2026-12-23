@@ -25,6 +25,8 @@ use solidcraft_theme::Tokens;
 mod configurations_ui;
 use configurations_ui::configurations_rows;
 
+#[path = "configuration_links_ui.rs"]
+mod configuration_links_ui;
 #[path = "configuration_rules_ui.rs"]
 mod configuration_rules_ui;
 #[path = "dialogs_motion_plot.rs"]
@@ -889,6 +891,8 @@ pub struct Table {
     pub active: Option<String>,
     /// Placement labels by id, shared by the picker and the headers at this design revision.
     pub occurrence_names: BTreeMap<u64, String>,
+    /// Labels of the components linked to a design, by component id, as for the placements.
+    pub linked_names: BTreeMap<u64, String>,
 }
 
 pub fn table(v: &Value) -> Table {
@@ -917,7 +921,13 @@ pub fn table(v: &Value) -> Table {
             Some((name, columns.iter().map(|c| cell(vals.and_then(|m| m.get(c)))).collect()))
         })
         .collect();
-    Table { columns, rows, active: v.get("active").and_then(Value::as_str).map(str::to_string), occurrence_names: BTreeMap::new() }
+    Table {
+        columns,
+        rows,
+        active: v.get("active").and_then(Value::as_str).map(str::to_string),
+        occurrence_names: BTreeMap::new(),
+        linked_names: BTreeMap::new(),
+    }
 }
 
 /// The unit a value of this kind is shown in.

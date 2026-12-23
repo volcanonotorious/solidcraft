@@ -1,0 +1,47 @@
+{
+  "ar": {
+    "config.add_component_configuration": "تكوين {name}",
+    "config.add_occurrence_configuration": "تكوين النسخة {name} فقط",
+    "config.component_configuration": "التكوين: {name}"
+  },
+  "de": {
+    "config.add_component_configuration": "Konfiguration von {name}",
+    "config.add_occurrence_configuration": "Konfiguration nur der Instanz {name}",
+    "config.component_configuration": "Konfiguration: {name}"
+  },
+  "en": {
+    "config.add_component_configuration": "Configuration of {name}",
+    "config.add_occurrence_configuration": "Configuration of occurrence {name} only",
+    "config.component_configuration": "Configuration: {name}"
+  },
+  "fr": {
+    "config.add_component_configuration": "Configuration de {name}",
+    "config.add_occurrence_configuration": "Configuration de l’occurrence {name} uniquement",
+    "config.component_configuration": "Configuration : {name}"
+  },
+  "he": {
+    "config.add_component_configuration": "תצורה של {name}",
+    "config.add_occurrence_configuration": "תצורה של המופע {name} בלבד",
+    "config.component_configuration": "תצורה: {name}"
+  },
+  "ja": {
+    "config.add_component_configuration": "{name} の構成",
+    "config.add_occurrence_configuration": "オカレンス {name} のみの構成",
+    "config.component_configuration": "構成: {name}"
+  },
+  "ko": {
+    "config.add_component_configuration": "{name}의 구성",
+    "config.add_occurrence_configuration": "인스턴스 {name}만의 구성",
+    "config.component_configuration": "구성: {name}"
+  },
+  "vi": {
+    "config.add_component_configuration": "Cấu hình của {name}",
+    "config.add_occurrence_configuration": "Cấu hình chỉ của bản thể {name}",
+    "config.component_configuration": "Cấu hình: {name}"
+  },
+  "zh": {
+    "config.add_component_configuration": "{name} 的配置",
+    "config.add_occurrence_configuration": "仅实例 {name} 的配置",
+    "config.component_configuration": "配置：{name}"
+  }
+}

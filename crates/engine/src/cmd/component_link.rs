@@ -46,6 +46,9 @@ pub(super) use extract::extract as extract_component;
 pub(super) use extract::extract_for_split;
 pub(super) use extract::file_in_use;
 pub(crate) use extract::unlinked;
+#[path = "component_link_rows.rs"]
+pub(super) mod rows;
+pub use rows::linked_configurations;
 #[path = "component_link_tree.rs"]
 mod tree;
 use link_parameters::{LinkParameters, link_parameters, parameters_json, parameters_map, with_parameters};
@@ -4839,7 +4842,8 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
             Source::File(file) => {
                 let target = link_target(file);
                 s.doc.links.iter().find_map(|(&id, link)| {
-                    if selected_configuration(link) != configuration {
+                    // One a configuration column drives shows another configuration in another row.
+                    if selected_configuration(link) != configuration || rows::configured(&s.doc, id) {
                         return None;
                     }
                     let stored = link_target(&resolve(s.path.as_deref(), &link.path));
@@ -7529,7 +7533,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     // How the link keeps the design: as it does now, unless told otherwise.
     let keep = keep_param(p, tree::Keep::of(link.tree.as_ref()), cmd)?;
     if let Some(occurrence) = lone_placement(s, p, comp, cmd)? {
-        return relink_placement(s, comp, &link, occurrence, given, &file, configuration, keep);
+        return relink_placement(s, comp, &link, occurrence, given, &file, configuration, keep, false);
     }
     // The joints and poses to compare with are read before anything changes, so a joint that
     // binds to the wrong face, or a placement that shifts, is named afterwards.
@@ -8069,7 +8073,8 @@ fn retarget_occurrence_copies(doc: &mut Document, occurrence: u64, body_map: &st
 /// its id, position and grounding, so its joints stay (moved to the new bodies' faces), and
 /// downstream body patterns and mirrors referencing its bodies are retargeted when the new
 /// design has an unambiguous 1-to-1 body match (#21378). A new link keeps its design as `keep`
-/// says.
+/// says. `apart` always makes a new component, for the same design and configuration too, so that
+/// the placement can change on its own ([`rows::own_component`]).
 #[allow(clippy::too_many_arguments)]
 fn relink_placement(
     s: &mut Session,
@@ -8080,9 +8085,10 @@ fn relink_placement(
     file: &Path,
     configuration: Option<SelectedConfiguration>,
     keep: tree::Keep,
+    apart: bool,
 ) -> Result<Value> {
     let cmd = "component.relink";
-    if same_link_source(s, link, file) && selected_configuration(link) == configuration {
+    if !apart && same_link_source(s, link, file) && selected_configuration(link) == configuration {
         return Err(bad(cmd, "that placement already shows this design"));
     }
     let parent = s.doc.occurrences.iter().find(|o| o.id == occurrence).map_or(0, |o| o.parent);
@@ -8118,15 +8124,21 @@ fn relink_placement(
     // A link made for it keeps its design's components as this placement's link did; one that
     // is there stays as it is. The placement comes rigid unless asked for flexible: the joints
     // and the pose it had for itself were its old design's.
-    let there = s.doc.links.values().any(|other| {
-        selected_configuration(other) == configuration && same_link_target(&link_target(&resolve(s.path.as_deref(), &other.path)), &link_target(file))
-    });
+    let there = !apart
+        && s.doc.links.iter().any(|(id, other)| {
+            !rows::configured(&s.doc, *id)
+                && selected_configuration(other) == configuration
+                && same_link_target(&link_target(&resolve(s.path.as_deref(), &other.path)), &link_target(file))
+        });
     let mut insert = json!({
-        "path": given, "parent": parent, "reuse": true,
+        "path": given, "parent": parent, "reuse": !apart,
         "configuration": configuration.and_then(|c| c.row), "parameters": parameters_json(configuration),
     });
     if !there {
         insert["structure"] = json!(keep.structure());
+    }
+    if apart && let Some(c) = s.doc.components.iter().find(|c| c.id == comp) {
+        insert["name"] = json!(c.name);
     }
     // A pattern or mirror of this placement can stop working: the reply names each feature that does.
     let failing_before: std::collections::BTreeSet<u64> = s.model.results.iter().filter(|r| r.error.is_some()).map(|r| r.id).collect();
@@ -8188,7 +8200,10 @@ fn relink_placement(
     d.occurrences.retain(|o| o.id != added);
     if let Some(o) = d.occurrences.iter_mut().find(|o| o.id == occurrence) {
         o.component = linked;
-        o.name = name;
+        // Set apart, it shows the same design still, and keeps the name it was picked by.
+        if !apart {
+            o.name = name;
+        }
     }
     // The pose and the joints it had for itself were its old design's: the placement comes rigid
     // unless asked for flexible below.
@@ -8607,11 +8622,17 @@ fn break_link(s: &mut Session, p: &Value) -> Result<Value> {
     let link = s.doc.links.get(&comp).cloned().ok_or_else(|| bad(cmd, "that component is not linked to a design"))?;
     let path = stored(s.path.as_deref(), &resolve(s.path.as_deref(), &link.path));
     let mut brought = extract::break_link(s, comp, &link)?;
+    let unconfigured = s.doc_mut().remove_unlinked_configuration_columns();
     let name = s.doc.components.iter().find(|c| c.id == comp).map(|c| c.name.clone()).unwrap_or_default();
     if !removed.is_empty() {
         let list = removed.iter().map(|j| format!("`{j}`")).collect::<Vec<_>>().join(", ");
         brought.warnings.push(format!(
             "Break Link removed the joints that {name}'s linked design gave its flexible occurrences: {list}. Its components stay as ordinary components, without these joints"
+        ));
+    }
+    if unconfigured.contains(&comp) {
+        brought.warnings.push(format!(
+            "the configuration table's column for {name}'s configuration went with the link: every configuration now has {name} as it is"
         ));
     }
     if kept_components {

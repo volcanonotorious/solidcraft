@@ -1819,6 +1819,81 @@ fn configuration_occurrence_labels_each_name_one_placement() {
     }
 }
 
+/// #22155: a linked part's column is added from the menu, its cells offer the configurations its
+/// file has, and activating a row shows the picked one. A placement set apart gets a column of its
+/// own, named by the placement as its component keeps the part's name.
+#[test]
+fn configuration_of_a_linked_part_is_picked_from_its_design() {
+    use solidcraft_engine::doc::config::Column;
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.preferences.language = "en".into();
+    h.call("ui.resize", json!({"width":1600,"height":1200}));
+    let file = h.dir.join("bolt.sc");
+    let mut bolt = solidcraft_engine_app::session();
+    for (command, params) in [
+        ("parameters.add", json!({"name":"L","expression":"20 mm"})),
+        ("solid.box", json!({"length":10,"width":10,"height":"L"})),
+        ("config.configure", json!({"params":["L"]})),
+        ("config.row", json!({"name":"Default","rename":"Short"})),
+        ("config.row", json!({"name":"Long","values":{"L":"50 mm"}})),
+        ("file.save", json!({"path":file})),
+    ] {
+        bolt.execute(command, &params).unwrap();
+    }
+    let part = h.app.run("component.insert_design", json!({"path":file,"name":"Bolt"})).unwrap()["component"].as_u64().unwrap();
+    let second = h.app.run("occurrence.copy", json!({"component":part,"translate":[40,0,0]})).unwrap()["occurrence"].as_u64().unwrap();
+    let name = h.app.session.doc.occurrences.iter().find(|o| o.id == second).unwrap().name.clone();
+    let add = |h: &mut Harness, label: &str| {
+        h.step(&json!({"click":{"handle":"dialog:menu:Add Column"}})).unwrap();
+        h.frames(2);
+        let pick = h.widget(label).unwrap_or_else(|| panic!("no {label}"));
+        h.step(&json!({"click":pick})).unwrap();
+        h.frames(4);
+    };
+    h.app.start("config.table");
+    h.frames(4);
+    add(&mut h, "Configuration of Bolt");
+    assert_eq!(h.app.session.doc.configs.columns, [Column::ComponentConfiguration(part)]);
+    assert!(scenario::rect_of("dialog:column:configuration_table:Configuration: Bolt").is_some());
+
+    // The rows are read beside the window; the cell's menu lists them once they are in.
+    h.step(&json!({"click":{"handle":"dialog:menu:Library"}})).unwrap();
+    for _ in 0..2000 {
+        if h.widget("Long").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.frames(1);
+    }
+    for label in ["Saved state", "Short", "Long"] {
+        assert!(h.widget(label).is_some(), "missing {label}");
+    }
+    h.step(&json!({"widget":"Long"})).unwrap();
+    h.frames(3);
+    let cell = solidcraft_engine::doc::config::linked_row_cell(&config_cell(&h, "Default", 0)).unwrap().unwrap();
+    assert_eq!(cell.name, "Long");
+    let volume = |h: &mut Harness| h.app.run("inspect.measure", json!({})).unwrap()["total"]["volume_mm3"].as_f64().unwrap();
+    assert!((volume(&mut h) - 4000.0).abs() < 1e-6, "picking changes the table alone");
+    h.step(&json!({"click":{"handle":"config:activate:Default"}})).unwrap();
+    h.frames(3);
+    assert!((volume(&mut h) - 10000.0).abs() < 1e-6, "{:?}", h.app.status);
+
+    add(&mut h, &format!("Configuration of occurrence {name} only"));
+    let own = h.app.session.doc.occurrences.iter().find(|o| o.id == second).unwrap().component;
+    assert_ne!(own, part);
+    assert_eq!(h.app.session.doc.configs.columns, [Column::ComponentConfiguration(part), Column::ComponentConfiguration(own)]);
+    let label = format!("Configuration: {name}");
+    let header = scenario::rect_of(&format!("dialog:column:configuration_table:{label}")).unwrap();
+    h.step(&json!({"move":[header.center().x,header.center().y]})).unwrap();
+    h.frames(2);
+    let remove = scenario::rect_of(&format!("dialog:button:{label}:×")).unwrap();
+    h.step(&json!({"click":[remove.center().x,remove.center().y]})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.session.doc.configs.columns, [Column::ComponentConfiguration(part)]);
+    assert!((volume(&mut h) - 10000.0).abs() < 1e-6, "the parts stay as they were");
+}
+
 /// A projection of a part's sketch names the placement that sketch is drawn at: the part's first,
 /// and the second while a row suppresses the first. Before, it went on naming the suppressed
 /// placement, which the command refuses as no placement of the part.
