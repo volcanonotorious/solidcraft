@@ -532,6 +532,21 @@ pub fn like_features(b: &Body) -> Result<Vec<Vec<RoundFeature>>> {
         .collect())
 }
 
+/// The faces of the pocket that face `face` of `b` is a wall, the floor or an inside round of,
+/// ascending, `face` among them; `None` where it is in no pocket. Faces that turn by no more than
+/// `smooth` radians across an edge run on into each other there. Solidcore's
+/// [`solidcore_ops::pocket::pocket_faces`], whose documentation gives the rules.
+///
+/// # Errors
+///
+/// [`KernelError::Failed`] for a mesh body.
+pub fn pocket_faces(b: &Body, face: usize, smooth: f64) -> Result<Option<Vec<usize>>> {
+    if b.is_mesh() {
+        return Err(KernelError::Failed("pocket faces: a mesh body".into()));
+    }
+    Ok(solidcore_ops::pocket::pocket_faces(b.record(), face, smooth))
+}
+
 /// A face's analytic surface as ops' surface of revolution (a plane included).
 fn revolved(surface: Option<FaceSurface>) -> Option<Revolved> {
     Some(match surface? {

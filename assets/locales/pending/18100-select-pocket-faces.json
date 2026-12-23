@@ -1,0 +1,10 @@
+{
+  "en": { "cmd.select.pocket": "Select Pocket Faces" },
+  "ar": { "cmd.select.pocket": "تحديد أوجه الجيب" },
+  "he": { "cmd.select.pocket": "בחירת פאות הכיס" },
+  "ja": { "cmd.select.pocket": "ポケットの面を選択" },
+  "vi": { "cmd.select.pocket": "Chọn các mặt của hốc" },
+  "zh": { "cmd.select.pocket": "选择凹槽面" },
+  "de": { "cmd.select.pocket": "Taschenflächen auswählen" },
+  "ko": { "cmd.select.pocket": "포켓 면 선택" }
+}

@@ -877,3 +877,46 @@ fn cylinder_axial_extent_and_angle_in_v_read_a_tube_face() {
         "{ext:?}"
     );
 }
+
+/// The kernel's measure on a plate with a hole and a pocket: outside corners, inside corners, and
+/// a seam or smooth edge bent by the hole's 1/3 towards the outside.
+#[test]
+fn an_edge_bends_out_in_or_smoothly() {
+    use crate::body::{make_box, make_cylinder};
+    use crate::boolean::{boolean, BooleanOp};
+    let cut = |a, b| boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
+    let plate = make_box([0.0; 3], [60.0, 40.0, 10.0]).unwrap();
+    let pocket = make_box([10.0, 10.0, 4.0], [20.0, 15.0, 7.0]).unwrap();
+    let hole = make_cylinder([45.0, 20.0, -1.0], 3.0, 12.0).unwrap();
+    let body = cut(cut(plate, pocket), hole);
+    let (record, _) = body.to_record().unwrap();
+    let query = Query::new(&record);
+    let bend = |p: [f64; 3]| {
+        let p = Vec3::new(p[0], p[1], p[2]);
+        let e = (0..record.edges.len())
+            .find(|&e| query.edge_distance(e, p, 1e-6).is_some_and(|d| d < 1e-6))
+            .unwrap();
+        query.edge_bend(e, 1f64.to_radians(), 1e-6)
+    };
+    assert_eq!(bend([30.0, 0.0, 10.0]), Some(EdgeBend::Convex));
+    assert_eq!(bend([20.0, 10.0, 10.0]), Some(EdgeBend::Convex));
+    assert_eq!(bend([20.0, 10.0, 4.0]), Some(EdgeBend::Concave));
+    assert_eq!(bend([10.0, 10.0, 7.0]), Some(EdgeBend::Concave));
+    assert_eq!(bend([42.0, 20.0, 10.0]), Some(EdgeBend::Convex));
+    let inside: Vec<f64> = (0..record.edges.len())
+        .filter_map(|e| match query.edge_bend(e, 1f64.to_radians(), 1e-6)? {
+            EdgeBend::Seam { across } => Some(vec![across]),
+            EdgeBend::Smooth { across } => Some(across.to_vec()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(!inside.is_empty(), "the hole's wall closes on itself");
+    assert!(
+        inside.iter().all(|k| (k - 1.0 / 3.0).abs() < 1e-9),
+        "{inside:?}"
+    );
+    assert_eq!(query.edge_bend(usize::MAX, 1f64.to_radians(), 1e-6), None);
+    assert_eq!(query.edge_bend(0, f64::NAN, 1e-6), None);
+    assert_eq!(query.edge_bend(0, 0.0, 1e-6), None);
+}

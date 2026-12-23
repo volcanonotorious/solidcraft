@@ -26,9 +26,9 @@ use crate::schema::edit::{
 };
 use crate::schema::edit::{DimensionsOnClick, DimensionsOnClickParams};
 use crate::schema::select::{
-    EdgeLoopParams, EdgeLoopResult, ParallelEdgesParams, PartialPick, SameLookParams, SelectAllParams, SelectClearParams, SelectClearResult,
-    SelectFilterParams, SelectFilterResult, SelectInvertParams, SelectItem, SelectMode, SelectSetParams, SelectSetResult, SharpEdgesParams,
-    read_item,
+    EdgeLoopParams, EdgeLoopResult, ParallelEdgesParams, PartialPick, PocketParams, PocketResult, SameLookParams, SelectAllParams, SelectClearParams,
+    SelectClearResult, SelectFilterParams, SelectFilterResult, SelectInvertParams, SelectItem, SelectMode, SelectSetParams, SelectSetResult,
+    SharpEdgesParams, read_item,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, PickMode, Result, Sel, Session, Snapshot};
@@ -336,6 +336,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&EDGE_LOOP_CONTRACT)
         .output(output_schema_for::<EdgeLoopResult>)
         .params("body?: world body name and edge?: edge index, together (default: the last selected edge), face?: which of the edge's faces, add?: bool → selects the closed loop of edges of that face that holds the edge (exact topology); without face: a flat face, then one with more than one loop, then the lowest index → selected, face, edges"),
+    CommandSpec::new("select.pocket", "Select Pocket Faces", crate::checked!("select.pocket", select_pocket))
+        .icon("select")
+        .noundo()
+        .doc_only()
+        .contract(&POCKET_CONTRACT)
+        .output(output_schema_for::<PocketResult>)
+        .params("body?: solid body name and face?: face index, together (default: the last selected face), add?: bool → selects the walls, floor and inside rounds of the pocket, hole, slot or step the face is in (exact geometry, no history needed); refused for a face in none → selected, body, faces"),
     CommandSpec::new("select.all", "Select All", crate::checked!("select.all", select_all))
         .icon("select")
         .key("Ctrl+A")
@@ -387,6 +394,7 @@ const SELECT_INVERT_CONTRACT: TypedContract<SelectInvertParams> = TypedContract:
 const SAME_LOOK_CONTRACT: TypedContract<SameLookParams> = TypedContract::new();
 const SHARP_EDGES_CONTRACT: TypedContract<SharpEdgesParams> = TypedContract::new();
 const EDGE_LOOP_CONTRACT: TypedContract<EdgeLoopParams> = TypedContract::new();
+const POCKET_CONTRACT: TypedContract<PocketParams> = TypedContract::new();
 const PARALLEL_EDGES_CONTRACT: TypedContract<ParallelEdgesParams> = TypedContract::new();
 const COMPUTE_ALL_CONTRACT: TypedContract<TimelineComputeAllParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<TimelineDeleteParams> = TypedContract::new();
@@ -3708,6 +3716,47 @@ fn select_edge_loop(s: &mut Session, p: &Value) -> Result<Value> {
     let set = select_set(s, &json!({"items": items, "add": add}))?;
     let selected = set.get("selected").and_then(Value::as_u64).unwrap_or_default() as usize;
     reply(CMD, EdgeLoopResult { selected, face, edges, param_warnings: Vec::new() })
+}
+
+/// `select.pocket`: the faces of the pocket one face is part of, from the body's exact geometry
+/// (#18100). See [`PocketParams`]; the kernel decides which faces they are.
+fn select_pocket(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "select.pocket";
+    let request: PocketParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let (name, face) = match (request.body, request.face) {
+        (Some(body), Some(face)) => (body, face),
+        (None, None) => s
+            .selection
+            .iter()
+            .rev()
+            .find_map(|x| match x {
+                Sel::Face { body, index, .. } => Some((body.clone(), *index)),
+                _ => None,
+            })
+            .ok_or_else(|| bad(CMD, "select a face inside the pocket, or give body and face"))?,
+        _ => return Err(bad(CMD, "give body and face together")),
+    };
+    let state = s.world_state()?;
+    let body = state.body(&name).ok_or_else(|| bad(CMD, format!("no body `{name}`")))?;
+    if body.body.is_mesh() {
+        return Err(bad(CMD, format!("`{name}` is a mesh body: pockets are found on solid bodies")));
+    }
+    if body.is_surface() {
+        return Err(bad(CMD, format!("`{name}` is a surface body: pockets are found on solid bodies")));
+    }
+    if face >= body.body.face_count() {
+        return Err(bad(CMD, format!("no face {face} of `{name}`")));
+    }
+    let faces = crate::kernel::pocket_faces(&body.body, face, TANGENT_DEG.to_radians())?
+        .ok_or_else(|| bad(CMD, "this face is not inside a pocket: pick one of the pocket's walls or its floor"))?;
+    drop(state);
+    // With `add`, a face already selected stays as it is, at the point it was picked.
+    let add = request.add.unwrap_or(false);
+    let picked = |f: usize| s.selection.iter().any(|x| matches!(x, Sel::Face { body, index, .. } if *body == name && *index == f));
+    let items: Vec<Value> = faces.iter().filter(|f| !(add && picked(**f))).map(|f| json!({"type": "face", "body": name, "index": f})).collect();
+    let set = select_set(s, &json!({"items": items, "add": add}))?;
+    let selected = set.get("selected").and_then(Value::as_u64).unwrap_or_default() as usize;
+    reply(CMD, PocketResult { selected, body: name, faces, param_warnings: Vec::new() })
 }
 
 /// In an open sketch, every curve of it (construction ones too) and every point of it on no

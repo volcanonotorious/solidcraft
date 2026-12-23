@@ -71,6 +71,14 @@ pub fn like_features(b: &Body) -> Result<Vec<Vec<RoundFeature>>> {
     refused("like features")
 }
 
+/// The faces of the pocket that face `face` of `b` is part of.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn pocket_faces(b: &Body, face: usize, smooth: f64) -> Result<Option<Vec<usize>>> {
+    refused("pocket faces")
+}
+
 /// STEP text for the given bodies as one part, written as `system`.
 ///
 /// # Errors

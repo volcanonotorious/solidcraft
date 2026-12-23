@@ -4394,6 +4394,104 @@ fn select_edge_loop_takes_the_rim_of_a_pocket_from_one_edge() {
     }
 }
 
+/// #18100: one face of a pocket selects all its faces: the four walls of a window, or the four
+/// walls and the floor of a blind pocket, with a history and on the same body read back from STEP,
+/// which has none. A face in no pocket, half a face, a missing one or an unknown key is refused
+/// with the selection as it was; `add` keeps what was selected, a face already picked at its point.
+#[test]
+fn select_pocket_takes_the_walls_and_the_floor_with_no_history() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name":"Plate", "length":40, "width":20, "height":10}));
+    run(&mut s, "solid.box", json!({"corner":[5,5,5], "length":10, "width":10, "height":5, "operation":"cut"}));
+    run(&mut s, "solid.box", json!({"corner":[22,5,-1], "length":10, "width":10, "height":12, "operation":"cut"}));
+    assert!(s.execute("select.pocket", &json!({})).is_err(), "nothing selected");
+    let step = solidcraft_io::export(&s.model.state(), &[], solidcraft_io::Format::Step, "Plate").unwrap();
+    let imported = solidcraft_io::step_import_feature(&step, "plate.step").unwrap();
+    let mut doc = solidcraft_doc::Document::new("Imported plate");
+    let import = doc.add_feature(imported.kind, None).unwrap();
+    doc.feature_mut(import).unwrap().body_names = imported.body_names;
+    let mut from_step = Session::new(doc);
+    let name = from_step.world_state().unwrap().bodies.first().unwrap().name.clone();
+
+    for (s, body) in [(&mut s, "Plate"), (&mut from_step, name.as_str())] {
+        let face = |p: [f64; 3]| json!({"type":"face", "body":body, "point":p});
+        let inside = |s: &Session, x: [f64; 2]| {
+            s.selection.iter().all(|f| matches!(f, Sel::Face { body: b, point, .. } if b == body && (x[0] - 1e-6..=x[1] + 1e-6).contains(&point.x) && (5.0 - 1e-6..=15.0 + 1e-6).contains(&point.y)))
+        };
+        let history = (s.undo.len(), s.redo.len());
+        for from in [[10.0, 10.0, 5.0], [5.0, 10.0, 7.0]] {
+            run(s, "select.set", json!({"items":[face(from)]}));
+            let r = run(s, "select.pocket", json!({}));
+            assert_eq!((r["selected"].as_u64(), r["body"].as_str()), (Some(5), Some(body)), "{r}");
+            assert!(inside(s, [5.0, 15.0]), "{:?}", s.selection);
+        }
+        let blind = s.selection.clone();
+        run(s, "select.set", json!({"items":[face([27.0, 5.0, 3.0])]}));
+        assert_eq!(run(s, "select.pocket", json!({}))["selected"], 4);
+        assert!(inside(s, [22.0, 32.0]), "{:?}", s.selection);
+
+        // Both pockets, the second from a face picked off its middle, which stays as picked.
+        run(s, "select.set", json!({"items":[blind[0], face([24.0, 5.0, 3.0])]}));
+        let off_middle = s.selection[1].clone();
+        assert_eq!(run(s, "select.pocket", json!({"add":true}))["selected"], 5);
+        assert_eq!(s.selection[1], off_middle);
+        assert_eq!(history, (s.undo.len(), s.redo.len()), "selecting is not an undo step");
+
+        run(s, "select.set", json!({"items":[face([1.0, 1.0, 10.0])]}));
+        let selected = s.selection.clone();
+        let Some(Sel::Face { index: top, .. }) = selected.first() else { panic!("{selected:?}") };
+        for params in [
+            json!({}),
+            json!({"body":body}),
+            json!({"face":top}),
+            json!({"body":body, "face":top}),
+            json!({"body":"Missing", "face":0}),
+            json!({"body":body, "face":u64::MAX}),
+            json!({"body":body, "face":-1}),
+            json!({"body":body, "face":top, "extra":true}),
+            json!([]),
+        ] {
+            assert!(s.execute("select.pocket", &params).is_err(), "{params}");
+            assert_eq!(s.selection, selected, "{params}");
+        }
+        let why = s.execute("select.pocket", &json!({})).unwrap_err().to_string();
+        assert!(why.contains("not inside a pocket"), "{why}");
+    }
+}
+
+/// #18100: the faces Select Pocket Faces takes are what Delete Face, Offset Face and Draft work on.
+/// A plate of 8000 mm³ with a 10 × 10 × 5 pocket: deleting its five faces fills it; moving them
+/// out by 1 leaves a pocket 8 × 8 × 4; drafting its four walls about the plate's top changes
+/// every section but the top one.
+#[test]
+fn a_selected_pocket_can_be_deleted_offset_and_drafted() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name":"Plate", "length":40, "width":20, "height":10}));
+    run(&mut s, "solid.box", json!({"corner":[5,5,5], "length":10, "width":10, "height":5, "operation":"cut"}));
+    let volume = |s: &Session| s.world_state().unwrap().body("Plate").unwrap().volume().unwrap();
+    assert!((volume(&s) - 7500.0).abs() < 1e-6, "{}", volume(&s));
+    run(&mut s, "select.set", json!({"items":[{"type":"face","body":"Plate","point":[10,10,5]}]}));
+    run(&mut s, "select.pocket", json!({}));
+    let points: Vec<Vec3> = s.selection.iter().filter_map(|x| if let Sel::Face { point, .. } = x { Some(*point) } else { None }).collect();
+    assert_eq!(points.len(), 5);
+    let walls: Vec<Vec3> = points.iter().copied().filter(|p| p.z > 5.0 + 1e-6).collect();
+    assert_eq!(walls.len(), 4, "{points:?}");
+    for (command, params, expected) in [
+        ("selection.delete", json!({"items": s.selection}), vec![8000.0]),
+        ("solid.offset_face", json!({"faces": points, "distance": 1}), vec![8000.0 - 8.0 * 8.0 * 4.0]),
+        ("solid.draft", json!({"faces": walls, "neutral": {"origin": [0, 0, 10], "normal": [0, 0, 1]}, "angle": 5}), {
+            // The pocket's floor is 10 ± 2 t square, t = 5 tan 5°: a frustum under the 10 × 10 top.
+            let t = 5.0 * 5f64.to_radians().det_tan();
+            [t, -t].map(|t| 8000.0 - 5.0 / 3.0 * (100.0 + 10.0 * (10.0 + 2.0 * t) + (10.0 + 2.0 * t) * (10.0 + 2.0 * t))).to_vec()
+        }),
+    ] {
+        run(&mut s, command, params);
+        assert!(expected.iter().any(|v| (volume(&s) - v).abs() < 1e-6), "{command}: {} not {expected:?}", volume(&s));
+        run(&mut s, "edit.undo", json!({}));
+        assert!((volume(&s) - 7500.0).abs() < 1e-6, "{command} undone");
+    }
+}
+
 /// #18098 (review): a hole is told from the faces' loops, not from boxes, so a square face that
 /// sits in the box of an L-shaped face, but outside the face, keeps its edges; two loops that only
 /// meet at a vertex are two loops; and `add` keeps an edge the user picked as it was picked.

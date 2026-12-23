@@ -1,6 +1,6 @@
 //! Contracts and result types for the selection commands in `cmd/edit.rs`: `select.set`,
-//! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`, `select.sharp_edges` and
-//! `select.parallel_edges`.
+//! `select.filter`, `select.clear`, `select.same_look`, `select.edge_loop`, `select.sharp_edges`,
+//! `select.pocket` and `select.parallel_edges`.
 //!
 //! `select.set` reads `items` and `add` from the raw JSON. Each item reads as the handler reads
 //! it ([`read_item`] is the handler's own first step, so a call the handler takes is a call the
@@ -226,6 +226,41 @@ pub struct EdgeLoopResult {
     pub face: usize,
     /// The loop's edges, in the order the loop runs, each once.
     pub edges: Vec<usize>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Select every face of the pocket one face is part of (#18100): its walls, its floor where it has
+/// one, and the inside rounds between them. A pocket is any place cut into a solid body: a blind
+/// pocket, a window through a wall, a hole, a slot, a groove, or a step open to the side. The faces
+/// are told from the body's exact geometry, not from its history, so an imported body works too.
+/// The walk stops at outside corners and rounds, so the mouth's own round or chamfer, the face
+/// round the mouth, and a smaller hole in the floor are left out; the sides of something standing
+/// on the floor are walls of the pocket too. `body` and `face` name one face together; without
+/// them, the last selected face. A face in no pocket (a flat side, a boss, a shaft), a mesh body
+/// and a surface body are refused, with the selection as it was. Not an undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct PocketParams {
+    /// The name of a solid body in the design. Given with `face`; default: the body of the last selected face.
+    pub body: Option<String>,
+    /// The index of a face of that body inside the pocket. Given with `body`; default: the last selected face.
+    pub face: Option<usize>,
+    /// Add the faces to the current selection instead of replacing it. Default: false.
+    pub add: Option<bool>,
+}
+
+/// What `select.pocket` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PocketResult {
+    /// How many items are selected now.
+    pub selected: usize,
+    /// The body the pocket is in.
+    pub body: String,
+    /// The pocket's faces, ascending, the face asked about among them.
+    pub faces: Vec<usize>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
