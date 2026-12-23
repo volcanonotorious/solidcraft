@@ -182,6 +182,15 @@ user parameter `width` and dimensions with it, as when [placing a dimension](par
 box that does not become a dimension (a polygon's sides, a rounded rectangle's corner radius)
 takes a value only.
 
+To place a point exactly, type its coordinates. Before a shape's first point is down, a digit, `-`
+or `.` opens **X** and **Y** boxes at the pointer, measured from the sketch origin. Tab moves
+between them and Enter places the point; a coordinate you leave empty follows the pointer. For the
+points after the first, **Next Point** in the Sketch Palette's **Feature Options** chooses what the
+boxes take: **Size**, the shape's own sizes as above; **X, Y**, a position from the sketch origin;
+or **ΔX, ΔY**, how far to go from the last point. Coordinates take units and expressions too. They
+place the point and add no dimension, so add one where the sketch should hold it. The choice stays
+until you change it or close SolidCraft.
+
 To move or resize [imported SVG or DXF curves](files.md), edit their sketch and box-select
 the curves. Choose **Sketch tab → Modify → Move/Copy Sketch Entities** (`sketch.move`) to
 move or copy them, or **Sketch Scale** (`sketch.scale`) in the same panel to resize them.

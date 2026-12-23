@@ -225,6 +225,11 @@ pub fn active(app: &SolveApp) -> bool {
     crate::open_meshing::session_world(&app.session).sketch(sketch).is_some_and(|ss| ss.sketch.view.three_d)
 }
 
+/// Whether clicks with `cmd` go to the 3D tools: in a 3D sketch, their points are world points.
+pub(crate) fn takes_points(app: &SolveApp, cmd: &str) -> bool {
+    (takes(cmd) || lifts(cmd)) && active(app)
+}
+
 fn takes(cmd: &str) -> bool {
     matches!(
         cmd,

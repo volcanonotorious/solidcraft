@@ -403,6 +403,25 @@ fn active_feature(app: &SolveApp) -> Option<(&'static crate::sketch_families::Fa
     (family.commands.len() > 1).then_some((family, id))
 }
 
+/// The Next Point row of the drawing tools (#18125): what the value boxes take for the points after
+/// the first. The choice clicked, if any.
+fn next_point_row(ui: &mut egui::Ui, current: crate::sketch_typed_point::NextPoint) -> Option<crate::sketch_typed_point::NextPoint> {
+    use crate::sketch_typed_point::NextPoint;
+    let options = [tr!("ui.next_point_size"), "X, Y", "ΔX, ΔY"];
+    let mut selected = NextPoint::ALL.iter().position(|choice| *choice == current).unwrap_or(0);
+    let segments = crate::ui_kit::Segments {
+        targets: &["sketch_palette:next_point:size", "sketch_palette:next_point:position", "sketch_palette:next_point:offset"],
+        small: true,
+        // Each label as wide as its text, so the three fit the palette's width.
+        proportional: true,
+        ..Default::default()
+    };
+    let clicked = crate::ui_kit::with_row_label_tooltip(ui, tr!("ui.next_point_tip"), |ui| {
+        crate::ui_kit::row(ui, tr!("ui.next_point"), |ui| crate::ui_kit::segmented(ui, &mut selected, &options, segments))
+    });
+    clicked.then(|| NextPoint::ALL.get(selected).copied()).flatten()
+}
+
 /// The tool whose degree the Feature Options' Degree row sets (#12323).
 const SPLINE_WITH_DEGREE: &str = "sketch.spline.control_point";
 
@@ -698,6 +717,10 @@ pub(crate) fn shared_body(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Preferences; kept for the next time the tool runs.
     let arc_snap = app.preferences.sketch_arc_tangent_snap;
     let mut arc_snap_clicked = false;
+    // What the value boxes take for the next point (#18125): a mode of the drawing tools, kept for
+    // the next one.
+    let next_point = app.tool.as_ref().filter(|_| crate::sketch_typed_point::has_choice(app)).map(|t| t.next_point);
+    let mut chosen_next_point = None;
     // Whether a shape's key starts the tool listed next to it rather than the one used last
     // (#22247): a mode of the shape tools, so it is here and not in Preferences; kept.
     let listed = app.preferences.shortcut_starts_listed_tool;
@@ -809,6 +832,9 @@ pub(crate) fn shared_body(app: &mut SolveApp, ui: &mut egui::Ui) {
                         crate::ui_kit::warning_caption(ui, label, tr!("ui.spline_degree_tip"));
                     }
                 }
+                if let Some(current) = next_point {
+                    chosen_next_point = next_point_row(ui, current);
+                }
                 // Only for a family whose tools a key starts.
                 if family.commands.iter().any(|id| crate::keymap::display_for(app, id).is_some()) {
                     listed_clicked =
@@ -819,6 +845,12 @@ pub(crate) fn shared_body(app: &mut SolveApp, ui: &mut egui::Ui) {
             start = section.flatten();
             section_alias("sketch_palette:feature_fold", "Feature Options");
             // The tool icons' last row otherwise all but touches the Line Type row.
+            ui.add_space(t.space_6);
+        }
+        // Ellipse and Conic have no other modes: the row makes the section.
+        if let (Some(current), None) = (next_point, &feature) {
+            crate::ui_kit::section(ui, "feature", "Feature Options", true, |ui| chosen_next_point = next_point_row(ui, current));
+            section_alias("sketch_palette:feature_fold", "Feature Options");
             ui.add_space(t.space_6);
         }
         if image_tool {
@@ -997,6 +1029,13 @@ pub(crate) fn shared_body(app: &mut SolveApp, ui: &mut egui::Ui) {
     });
     if set.is_none() && slice_changed {
         set = Some(("slice".into(), !opts.slice));
+    }
+    if let Some(choice) = chosen_next_point {
+        if let Some(t) = app.tool.as_mut() {
+            crate::sketch_typed_point::choose(t, choice);
+        }
+        // The click would otherwise leave the shape's value boxes without the keyboard.
+        crate::sketch_dims::restore_box_focus(app, &ctx);
     }
     if cloud_snap_clicked {
         app.preferences.sketch_snap_to_point_clouds = !cloud_snap;

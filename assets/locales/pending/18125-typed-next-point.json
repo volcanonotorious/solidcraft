@@ -1,0 +1,42 @@
+{
+  "en": {
+    "ui.next_point": "Next point",
+    "ui.next_point_size": "Size",
+    "ui.next_point_tip": "What the value boxes at the pointer take after the first point: the shape's own size (length, angle, width…), X and Y from the sketch origin, or X and Y from the last point. For a first point, type a number: its X and Y boxes open."
+  },
+  "ar": {
+    "ui.next_point": "النقطة التالية",
+    "ui.next_point_size": "المقاس",
+    "ui.next_point_tip": "ما تأخذه مربعات القيم عند المؤشر بعد النقطة الأولى: مقاس الشكل نفسه (الطول، الزاوية، العرض…)، أو X وY من أصل الرسم، أو X وY من النقطة الأخيرة. للنقطة الأولى، اكتب رقمًا فيظهر مربعا X وY."
+  },
+  "de": {
+    "ui.next_point": "Nächster Punkt",
+    "ui.next_point_size": "Größe",
+    "ui.next_point_tip": "Was die Wertefelder am Zeiger nach dem ersten Punkt aufnehmen: die Maße der Form selbst (Länge, Winkel, Breite…), X und Y vom Skizzenursprung oder X und Y vom letzten Punkt. Für den ersten Punkt eine Zahl eingeben: Die Felder X und Y öffnen sich."
+  },
+  "he": {
+    "ui.next_point": "הנקודה הבאה",
+    "ui.next_point_size": "גודל",
+    "ui.next_point_tip": "מה תיבות הערכים ליד הסמן מקבלות אחרי הנקודה הראשונה: גודל הצורה עצמה (אורך, זווית, רוחב…), X ו-Y מראשית הסקיצה, או X ו-Y מהנקודה האחרונה. לנקודה ראשונה הקלידו מספר, ותיבות X ו-Y ייפתחו."
+  },
+  "ja": {
+    "ui.next_point": "次の点",
+    "ui.next_point_size": "サイズ",
+    "ui.next_point_tip": "最初の点の後にポインター横の値ボックスへ入力するもの：形状自体のサイズ（長さ、角度、幅など）、スケッチ原点からの X と Y、または直前の点からの X と Y。最初の点では数字を入力すると X と Y のボックスが開きます。"
+  },
+  "ko": {
+    "ui.next_point": "다음 점",
+    "ui.next_point_size": "크기",
+    "ui.next_point_tip": "첫 점 이후 포인터 옆 값 상자에 입력하는 값: 형상 자체의 크기(길이, 각도, 너비 등), 스케치 원점 기준 X와 Y, 또는 마지막 점 기준 X와 Y. 첫 점에서는 숫자를 입력하면 X와 Y 상자가 열립니다."
+  },
+  "vi": {
+    "ui.next_point": "Điểm tiếp theo",
+    "ui.next_point_size": "Kích thước",
+    "ui.next_point_tip": "Các ô giá trị cạnh con trỏ nhận gì sau điểm đầu tiên: kích thước của chính hình (chiều dài, góc, chiều rộng…), X và Y tính từ gốc bản phác thảo, hoặc X và Y tính từ điểm cuối. Với điểm đầu tiên, hãy gõ một số: các ô X và Y sẽ mở ra."
+  },
+  "zh": {
+    "ui.next_point": "下一点",
+    "ui.next_point_size": "尺寸",
+    "ui.next_point_tip": "第一点之后，指针旁的数值框输入的内容：形状自身的尺寸（长度、角度、宽度等）、相对草图原点的 X 和 Y，或相对上一点的 X 和 Y。对于第一点，键入数字即可打开 X 和 Y 框。"
+  }
+}
