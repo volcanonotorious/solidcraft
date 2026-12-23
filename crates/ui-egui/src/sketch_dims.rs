@@ -38,7 +38,7 @@ pub struct DimBox {
 }
 
 impl DimBox {
-    fn new(label: &'static str, kind: ValueKind) -> DimBox {
+    pub(crate) fn new(label: &'static str, kind: ValueKind) -> DimBox {
         DimBox { label, kind, value: String::new(), locked: false }
     }
 }
@@ -95,7 +95,11 @@ pub(crate) fn is_typed(b: &DimBox) -> bool {
 }
 
 fn locked(app: &SolveApp, t: &Tool, label: &str) -> Option<f64> {
-    let b = t.dims.iter().chain(&t.dim_history).find(|b| b.label == label && is_typed(b))?;
+    box_value(app, t.dims.iter().chain(&t.dim_history).find(|b| b.label == label && is_typed(b))?)
+}
+
+/// The value typed in `b` (mm or radians).
+pub(crate) fn box_value(app: &SolveApp, b: &DimBox) -> Option<f64> {
     crate::length_input::eval_optional(&app.session.doc, definition(&b.value).map_or(b.value.as_str(), |(_, rhs)| rhs), b.kind)?
         .ok()
         .filter(|v| v.is_finite())
@@ -166,7 +170,9 @@ fn is_dimension(t: &Tool, label: &str) -> bool {
                 | ("sketch.construction_line.parallel" | "sketch.construction_line.horizontal" | "sketch.construction_line.vertical", "Offset")
         ) || label == "Length";
     }
-    !matches!(label, "Sides" | "Rho") && !(t.cmd == "sketch.rectangle.rounded" && label == "Radius")
+    !matches!(label, "Sides" | "Rho")
+        && !crate::sketch_typed_point::is_coordinate(label)
+        && !(t.cmd == "sketch.rectangle.rounded" && label == "Radius")
 }
 
 fn dir_or_x(v: Vec2) -> Vec2 {
@@ -208,13 +214,15 @@ pub(crate) fn square_rectangle(t: &Tool) -> bool {
     (t.square || crate::tool_modifiers::square_rectangle())
         && matches!(t.cmd, "sketch.rectangle.two_point" | "sketch.rectangle.center" | "sketch.rectangle.rounded" | "sketch.rectangle.three_point")
         && !(has_locked(t, "Width") && has_locked(t, "Height"))
+        // Typed coordinates put the corner where they say (#18125).
+        && !crate::sketch_typed_point::typed(t)
         // A 3-Point Rectangle has no Height box: a typed Width already fixes the shape (#29733).
         && !(t.cmd == "sketch.rectangle.three_point" && has_locked(t, "Width"))
 }
 
 /// The next point the tool would place for the cursor at `h`, honouring locked values.
 pub fn effective(app: &SolveApp, t: &Tool, h: Vec2) -> Vec2 {
-    if let Some(at) = construction_offset_at(app, t, h) {
+    if let Some(at) = crate::sketch_typed_point::at(app, t, h).or_else(|| construction_offset_at(app, t, h)) {
         return at;
     }
     let Some(a) = t.pts.last().map(|p| p.0) else { return h };
@@ -326,6 +334,9 @@ pub fn effective(app: &SolveApp, t: &Tool, h: Vec2) -> Vec2 {
 /// over the cursor and drop its snap; a line's free end snaps to horizontal/vertical, one on
 /// sketch geometry stays there, and one on a curve slides along it to where the axis crosses.
 pub fn placed(app: &SolveApp, t: &Tool, p: &(Vec2, Option<String>)) -> (Vec2, Option<String>) {
+    if let Some(point) = crate::sketch_typed_point::placed(app, t, p.0) {
+        return point;
+    }
     let line = t.cmd == "sketch.line";
     // A typed length or angle wins over every snap. A construction line's length leaves its
     // start where it snapped: the length runs from there.
@@ -474,6 +485,23 @@ fn line_boxes(a: Vec2, e: Vec2, px: f64, off: f64) -> Vec<(f64, Vec2)> {
 /// The value each box shows while it follows the cursor, and where it sits (sketch coordinates).
 /// `px` is the size of a screen pixel in sketch units: boxes sit a little off the segment they
 /// measure so they don't cover it.
+fn shown_live(app: &SolveApp, t: &Tool, e: Vec2, px: f64) -> Vec<(f64, Vec2)> {
+    if !crate::sketch_typed_point::shown(t) {
+        return live(app, t, e, px);
+    }
+    // Coordinates sit at the point; a value kept beside them where it is without them.
+    let sizes = boxes_for(t.cmd, t.pts.len());
+    let values = live(app, t, e, px);
+    t.dims
+        .iter()
+        .map(|b| match crate::sketch_typed_point::live(t, b.label, e) {
+            Some(v) => (v, e),
+            None => sizes.iter().position(|s| s.label == b.label).and_then(|i| values.get(i).copied()).unwrap_or((0.0, e)),
+        })
+        .collect()
+}
+
+/// [`shown_live`] for the boxes of [`boxes_for`], in their order.
 fn live(app: &SolveApp, t: &Tool, e: Vec2, px: f64) -> Vec<(f64, Vec2)> {
     let off = 20.0 * px;
     // A one-click construction line's Offset box waits above and right of the pointer before any
@@ -710,6 +738,10 @@ fn construction_offset_live(app: &SolveApp, t: &Tool, e: Vec2, px: f64) -> Optio
 /// line. After the start of a typed length, the offset box steps aside: the next click picks the
 /// side, and a box on that click would take it.
 fn boxes_now(t: &Tool) -> Vec<DimBox> {
+    crate::sketch_typed_point::boxes(t, size_boxes_now(t))
+}
+
+fn size_boxes_now(t: &Tool) -> Vec<DimBox> {
     let mut boxes = boxes_for(t.cmd, t.pts.len());
     if let (Some(diameter), true) = (t.radial, has_radial_box(t.cmd)) {
         for b in boxes.iter_mut().filter(|b| matches!(b.label, "Diameter" | "Radius")) {
@@ -746,6 +778,9 @@ pub fn sync(t: &mut Tool) {
     let want = boxes_now(t);
     let labels_differ = t.dims.len() != want.len() || t.dims.iter().zip(&want).any(|(a, b)| a.label != b.label);
     if t.dims_stage != stage || labels_differ {
+        // Changing what the boxes take keeps the values typed at the earlier stages.
+        let switched = t.pts.len() == t.dims_stage
+            && crate::sketch_typed_point::shown(t) != want.first().is_some_and(|b| crate::sketch_typed_point::is_coordinate(b.label));
         if t.pts.len() == t.dims_stage.saturating_add(1)
             && matches!(
                 t.cmd,
@@ -759,8 +794,9 @@ pub fn sync(t: &mut Tool) {
                     | "sketch.slot.arc_center"
             )
         {
-            t.dim_history.extend(t.dims.iter().filter(|dimension| is_typed(dimension)).cloned());
-        } else if t.pts.len() <= t.dims_stage || t.cmd == "sketch.line" {
+            t.dim_history
+                .extend(t.dims.iter().filter(|dimension| is_typed(dimension) && !crate::sketch_typed_point::is_coordinate(dimension.label)).cloned());
+        } else if (t.pts.len() <= t.dims_stage && !switched) || t.cmd == "sketch.line" {
             t.dim_history.clear();
         }
         let before = std::mem::replace(&mut t.dims, want);
@@ -794,6 +830,7 @@ pub fn reset(t: &mut Tool) {
     t.dims_focus = false;
     t.square = false;
     t.radial = None;
+    t.typing_point = false;
 }
 
 /// After a draw-drag press that only placed the first point, a short release (or one that lands
@@ -805,7 +842,8 @@ pub fn keep_stage_one(t: &mut Tool) {
     }
     if t.dims_stage != 1 || t.dims.is_empty() {
         t.dim_history.clear();
-        t.dims = boxes_for(t.cmd, 1);
+        t.typing_point = false;
+        t.dims = boxes_now(t);
         t.dims_stage = 1;
     }
     t.dims_focus = !t.dims.is_empty();
@@ -848,6 +886,8 @@ pub fn validate(app: &SolveApp, t: &Tool) -> Result<(), String> {
         }
         match dimension.label {
             "Angle" => {}
+            // A coordinate can be zero or negative (#18125).
+            label if crate::sketch_typed_point::is_coordinate(label) => {}
             // A horizontal or vertical construction line's X and Y are coordinates: zero is on the
             // axis, a negative value on its other side (#15618).
             "Along" | "Offset" if !t.classic && matches!(t.cmd, "sketch.construction_line.horizontal" | "sketch.construction_line.vertical") => {}
@@ -946,6 +986,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, proj: &Proj) {
     }
     t.classic = app.preferences.construction_line_classic;
     t.arc_modes = app.preferences.sketch_arc_tangent_snap;
+    crate::sketch_typed_point::sync(app, &mut t);
     sync(&mut t);
     let place = if t.dims.is_empty() { None } else { boxes(app, ui, proj, &mut t) };
     if t.classic {
@@ -1013,7 +1054,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
     let hover = t.hover.clone().or_else(|| t.pts.last().map(|(p, id)| (*p + Vec2::X, id.clone())));
     let e = shown(app, t, hover.as_ref()?);
     let px = 2.0 * app.cam.half_height() / f64::from(proj.rect.height().max(1.0));
-    let lv = radial_live(t, live(app, t, e, px));
+    let lv = radial_live(t, shown_live(app, t, e, px));
     // The 3-Point Arc's centre, a small cross while its third point is placed, in the arc's
     // tangent mode only. Only a marker: no geometry is added (#20719).
     if t.cmd == "sketch.arc.three_point"
@@ -1160,46 +1201,37 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
         let grey = Tokens::view().text_dim;
         let active = (0..t.dims.len()).any(|i| t.dims[i].locked || ui.ctx().memory(|m| m.has_focus(box_id(i))));
         if active {
-            let roles = if t.cmd == "sketch.construction_line.vertical" {
-                [("X", "Offset", point.x), ("Y", "Along", point.y)]
+            use crate::sketch_typed_point::Entry;
+            let mut entries = if t.cmd == "sketch.construction_line.vertical" {
+                vec![Entry { axis: "X", label: "Offset", value: point.x }, Entry { axis: "Y", label: "Along", value: point.y }]
             } else {
-                [("X", "Along", point.x), ("Y", "Offset", point.y)]
+                vec![Entry { axis: "X", label: "Along", value: point.x }, Entry { axis: "Y", label: "Offset", value: point.y }]
             };
-            let mut x = start.x;
-            // Letters and grey values centred on the boxes' height.
-            let mid = start.y + (crate::ui_kit::placement_field_content_size(ui, "0") + field_frame.total_margin().sum()).y * 0.5;
             // Keep editable dimension fields, but hide passive coordinates when disabled.
-            let show_passive = app.preferences.sketch_cursor_coordinates;
-            for (k, (axis, label, value)) in
-                roles.into_iter().filter(|(_, label, _)| show_passive || t.dims.iter().any(|b| b.label == *label)).enumerate()
-            {
-                if k > 0 {
-                    x += tk.space_8;
-                }
-                // Each value with its axis letter before it, as X, Y value pairs are named in the
-                // app's dialogs (`value_pair`).
-                let letter = ui.painter().text(egui::pos2(x, mid), egui::Align2::LEFT_CENTER, axis, font.clone(), tk.dialog_label);
-                x = letter.right() + tk.space_3;
-                match t.dims.iter().position(|b| b.label == label) {
-                    Some(i) => {
-                        coord_pos[i] = Some(egui::pos2(x, start.y));
-                        let size = crate::ui_kit::placement_field_content_size(ui, &t.dims[i].value)
-                            + vec2(2.0 * tk.form_inset, 0.0)
-                            + field_frame.total_margin().sum();
-                        x += size.x + tk.space_2;
-                    }
-                    None => {
-                        let text = crate::prefs::show_mm(app, value, 1);
-                        x = ui.painter().text(egui::pos2(x, mid), egui::Align2::LEFT_CENTER, text, font.clone(), grey).right();
-                    }
-                }
+            if !app.preferences.sketch_cursor_coordinates {
+                entries.retain(|entry| t.dims.iter().any(|b| b.label == entry.label));
             }
+            coord_pos = crate::sketch_typed_point::row(app, ui, start, &entries, &t.dims, &field_frame);
         } else {
             if app.preferences.sketch_cursor_coordinates {
                 let shown = ui.painter().text(start, egui::Align2::LEFT_TOP, crate::sketch_cursor_readout::text(app, point), font, grey);
                 crate::scenario::publish_rect("viewport:readout", shown);
             }
             quiet = true;
+        }
+    }
+    // Typed coordinates take the place of the grey ones, which `tools::preview` leaves out (#18125).
+    if crate::sketch_typed_point::shown(t)
+        && let Some(sp) = hover.as_ref().and_then(|h| proj.to_screen(plane.to_world(h.0)))
+    {
+        let start = crate::tool_cursor::readout_at(ui.painter(), proj.rect, sp);
+        coord_pos = crate::sketch_typed_point::row(app, ui, start, &crate::sketch_typed_point::entries(t), &t.dims, &field_frame);
+        // Where the values put the point, as the pointer no longer shows it.
+        if crate::sketch_typed_point::typed(t)
+            && let Some(at) = proj.to_screen(plane.to_world(e))
+        {
+            ui.painter().circle_stroke(at, 4.0, egui::Stroke::new(1.5, Tokens::view().sketch_accent));
+            crate::scenario::publish_handle("viewport:typed_point", at);
         }
     }
     // Restore keyboard focus to the primary box if a stage > 0 tool lost focus without a dialog,

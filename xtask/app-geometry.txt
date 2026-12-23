@@ -2432,7 +2432,6 @@ crates/ui-egui/src/sketch_construction.rs:pointer_length dot=1
 crates/ui-egui/src/sketch_construction.rs:preview dot=2
 crates/ui-egui/src/sketch_cursor_readout.rs:idle_point distance=1
 crates/ui-egui/src/sketch_dims.rs:apart components=2
-crates/ui-egui/src/sketch_dims.rs:boxes components=1
 crates/ui-egui/src/sketch_dims.rs:centre_guides components=2
 crates/ui-egui/src/sketch_dims.rs:construction_offset_at dot=2,normalized=1
 crates/ui-egui/src/sketch_dims.rs:construction_offset_live dot=1,normalized=1

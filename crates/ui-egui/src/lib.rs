@@ -498,6 +498,7 @@ mod sketch_text_handles;
 mod sketch_text_move;
 pub mod sketch_tools;
 mod sketch_transform_ui;
+mod sketch_typed_point;
 mod sketch_view;
 pub(crate) mod small_window;
 pub mod smart_extrude;

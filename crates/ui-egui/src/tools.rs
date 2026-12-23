@@ -154,6 +154,13 @@ pub struct Tool {
     /// A circle or arc tool's size box is a diameter (`Some(true)`) or a radius, as the placement
     /// menu's switch left it; `None` keeps the tool's own.
     pub radial: Option<bool>,
+    /// What the value boxes take for the points after the first (#18125): the Sketch Palette's Next
+    /// Point row, kept for the next tool.
+    pub(crate) next_point: crate::sketch_typed_point::NextPoint,
+    /// The next point can be typed as coordinates. Kept in step while the tool runs.
+    pub(crate) coordinates: bool,
+    /// A digit opened the X and Y boxes for the next point.
+    pub(crate) typing_point: bool,
     /// True when the constraint/dimension tool was entered from a valid preselection: once that
     /// single operation commits, the tool unselects itself (`app.tool = None`).
     pub preselected: bool,
@@ -231,6 +238,9 @@ impl Tool {
             spline_degree: 3,
             dimension_orientation: Default::default(),
             radial: None,
+            next_point: crate::sketch_typed_point::last_choice(),
+            coordinates: false,
+            typing_point: false,
             preselected: false,
             finished: false,
             spline_handles: Vec::new(),
@@ -2299,7 +2309,9 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
             painter.circle_stroke(sp, 8.0, Stroke::new(2.0, tk.accent));
         }
         // The design's coordinates: not when hidden in Preferences, nor while a value is typed and the sketch is drawn at it.
+        // The X and Y boxes stand where they do.
         if app.preferences.sketch_cursor_coordinates
+            && !crate::sketch_typed_point::shown(t)
             && (t.kind == Kind::Dimension || !is_constraint_pick_tool(t))
             && crate::dim_view::preview_world(app).is_none()
         {

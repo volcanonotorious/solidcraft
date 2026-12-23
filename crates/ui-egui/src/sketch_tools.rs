@@ -1675,6 +1675,9 @@ pub fn tool_for(id: &str) -> Option<Tool> {
         brush: Default::default(),
         dimension_orientation: Default::default(),
         radial: None,
+        next_point: crate::sketch_typed_point::last_choice(),
+        coordinates: false,
+        typing_point: false,
     })
 }
 
@@ -2926,7 +2929,9 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
     // from are a faint guide. A full-strength cursor rubber band here read as a straight line
     // being drawn rather than as a curve being shaped.
     let legs = t.cmd == "sketch.conic" && t.pts.len() == 2;
-    if let (Some(last), Some((h, _))) = (t.pts.last(), t.hover.as_ref()) {
+    // Typed coordinates say where the next point goes, not the pointer.
+    let next = t.hover.as_ref().map(|(h, _)| crate::sketch_typed_point::at(app, t, *h).unwrap_or(*h));
+    if let (Some(last), Some(h)) = (t.pts.last(), next.as_ref()) {
         let hw = ss.plane.to_world(*h);
         if legs {
             if let Some(first) = t.pts.first() {

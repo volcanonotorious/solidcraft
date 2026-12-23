@@ -13374,7 +13374,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         let two_point_start = app
             .tool
             .as_ref()
-            .is_some_and(|t| t.pts.is_empty() && (matches!(t.kind, crate::tools::Kind::Draw(2)) || (line_drag && t.cmd == "sketch.line")));
+            // A typed first point (#18125) is placed by a click: a drag would start at the pointer.
+            .is_some_and(|t| {
+                t.pts.is_empty()
+                    && !crate::sketch_typed_point::typed(t)
+                    && (matches!(t.kind, crate::tools::Kind::Draw(2)) || (line_drag && t.cmd == "sketch.line"))
+            });
         // A finger touchscreen navigation has taken (with a pen in use, during a tool too) moves the
         // view: its press is not the tool's, even before the drag has picked Orbit or Pan.
         let finger_navigates = app.viewport.touch.owned();
